@@ -31,21 +31,51 @@ tanstackIntent:
 - **API**: tRPC — `GET /trpc/*` (queries, `?input={"json":{...}}` в superjson-формате), `POST` — только для mutations. Процедуры: `articles.list`, `articles.bySlug`, `cases.list`, `cases.bySlug`, `health.ping`. Контракт — `packages/schemas` (zod) + `packages/api` (AppRouter). Валидация — zod: input в процедурах, `db.json` — в `DbService` на старте; типы — `z.infer`. REST-контроллеры удалены (только `health` REST для совместимости).
 - **Swagger**: удалён. `openapi.yaml`, `routes.json` удалены.
 - **Server entry**: `src/main.ts` — `NestFactory.create<NestFastifyApplication>(new FastifyAdapter())`, `@fastify/cors`, `fastifyTRPCPlugin` на префиксе `/trpc`. `src/app.module.ts` импортирует `DbModule`, `TrpcModule`, `HealthModule`. Источники данных — `DbService` → `DataSources` (интерфейсы из `@my-website/schemas`).
-- **Docker**: `apps/backend/Dockerfile` — multi-stage `node:24-alpine`, **контекст — корень монорепозитория** (`docker build -f apps/backend/Dockerfile .`): builder `COPY pnpm-workspace.yaml, packages, apps/backend/package.json → pnpm install → COPY apps/backend → pnpm --filter schemas/api/backend build`, runner копирует `dist`, `node_modules`, `data`, `packages`. Запуск: `docker run -p 4000:4000 my-website-backend` → `node dist/main.js` (Fastify, tRPC).
+- **Docker**: `apps/backend/Dockerfile` — multi-stage `node:24-alpine`, **контекст — корень монорепозитория** (`docker build -f apps/backend/Dockerfile .`): builder ставит зависимости, собирает `packages/schemas|api`, затем запускает `nest build`; runtime копирует `dist`, `node_modules`, `data`, `packages` и стартует `node dist/main.js`. Отдельный target `tools` содержит Nest CLI, исходники и dev-зависимости: `docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .`.
 - **Frontend boundary**: фронтенд (`apps/frontend`) не импортирует код бэкенда напрямую. Связь — только tRPC по `/trpc` (queries — `GET`, mutations — `POST`).
 
 ## Commands
+
+Локально (host):
 
 ```bash
 pnpm dev:backend          # из корня — nest start --watch → http://localhost:4000
 pnpm --filter backend dev      # алиас
 pnpm --filter backend build    # nest build → dist/
 pnpm --filter backend start    # node dist/main.js
+```
 
-# Внутри apps/backend:
-pnpm dev    # nest start --watch
-pnpm build  # nest build
-pnpm start  # node dist/main.js
+В Docker — через Nest CLI, без pnpm-скриптов:
+
+```bash
+# production runtime (официальный способ для production)
+docker build -f apps/backend/Dockerfile -t my-website-backend .
+docker run -p 4000:4000 my-website-backend
+
+# management image с Nest CLI
+docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .
+
+docker run --rm my-website-backend-tools info
+docker run --rm my-website-backend-tools build
+docker run --rm -it -p 4000:4000 my-website-backend-tools start
+docker run --rm -it -p 4000:4000 -p 9229:9229 my-website-backend-tools start --debug 0.0.0.0:9229 --watch
+docker run --rm my-website-backend-tools generate module users
+
+# watch-режим с исходниками с хоста
+docker run --rm -it -p 4000:4000 \
+  -v "$PWD/apps/backend/src:/app/apps/backend/src" \
+  my-website-backend-tools start --watch
+```
+
+`nest start` собирает приложение (`nest build`) и запускает его; `nest info` показывает версии Nest/Node; `nest generate` создаёт файлы. Официальная документация Nest для production рекомендует `node dist/main.js`, поэтому runtime-образ не тащит CLI и исходники.
+
+Для сохранения сгенерированных файлов/`dist` смонтируйте каталог:
+
+```bash
+docker run --rm -v "$PWD/apps/backend/src:/app/apps/backend/src" \
+  my-website-backend-tools generate module users
+docker run --rm -v "$PWD/apps/backend/dist:/app/apps/backend/dist" \
+  my-website-backend-tools build
 ```
 
 tRPC после `pnpm dev` (queries — `GET`, superjson-обёртка input `{"json": ...}`):
@@ -73,9 +103,13 @@ tRPC после `pnpm dev` (queries — `GET`, superjson-обёртка input `{
 
 ## Docker
 
-- Builder (root context): `COPY packages → pnpm install → COPY apps/backend → pnpm --filter schemas/api build → pnpm --filter backend build`.
-- Runner: `COPY dist, node_modules, data, packages` → `node dist/main.js`.
-- Контекст — **корень монорепозитория**: `docker build -f apps/backend/Dockerfile -t my-website-backend .`.
+- Builder (root context): `COPY packages → pnpm install → COPY apps/backend → pnpm --filter schemas/api build → nest build`.
+- Runner: `COPY dist, node_modules, data, packages` → `node dist/main.js` (production, официальный путь Nest).
+- Tools target: `FROM builder AS tools`, `ENTRYPOINT ["nest"]`, `CMD ["start"]`; команды — `info`, `build`, `start`, `start --watch`, `generate`.
+- Контекст — **корень монорепозитория**:
+  `docker build -f apps/backend/Dockerfile -t my-website-backend .`
+  `docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .`
+- `nest start` — обёртка над `nest build` + `node dist/main.js`; для production runtime оставлен прямой `node dist/main.js`.
 
 ## Границы ответственности
 

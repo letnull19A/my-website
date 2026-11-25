@@ -139,7 +139,15 @@ docker run -p 4000:4000 my-website-backend
 ```
 
 - Frontend: `node:24.22.3-alpine`, из `.next/standalone` (+ `.next/static`, `public`), CMD `node apps/frontend/server.js`; healthcheck `GET /api/health`. Build-args `NEXT_PUBLIC_*` запекаются в клиентский бандл; runtime `SITE_URL`, `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter env. Payload-миграции применяются на старте через `prodMigrations`; первый старт должен быть одной репликой.
-- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC) — legacy fallback.
+- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC) — legacy fallback. Builder собирает через `nest build`; отдельный target `tools` содержит Nest CLI (`ENTRYPOINT ["nest"]`, `CMD ["start"]`) для команд `info`, `build`, `start`, `start --watch`, `generate` без pnpm-скриптов:
+
+```bash
+docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .
+docker run --rm my-website-backend-tools info
+docker run --rm my-website-backend-tools build
+docker run --rm -it -p 4000:4000 my-website-backend-tools start
+```
+
 - Контекст — корень монорепозитория (не `./apps/frontend`).
 
 ## API contract

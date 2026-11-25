@@ -35,10 +35,43 @@ RUN set -e; \
 RUN pnpm install --frozen-lockfile --dangerously-allow-all-builds 2>&1 | tail -n 20
 
 RUN pnpm --filter @my-website/schemas build && \
-    pnpm --filter @my-website/api build && \
-    pnpm --filter backend build
+    pnpm --filter @my-website/api build
 
-FROM node:24-alpine
+# Run the backend with the Nest CLI inside the container.
+ENV PATH="/app/apps/backend/node_modules/.bin:${PATH}"
+WORKDIR /app/apps/backend
+RUN nest build
+
+# ---------------------------------------------------------------------------
+# Nest CLI management image.
+#
+# The production runtime stays lean and uses `node dist/main.js`. This target
+# keeps the Nest CLI, source and dev dependencies so backend commands can run
+# in a container:
+#
+#   docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .
+#   docker run --rm my-website-backend-tools info
+#   docker run --rm my-website-backend-tools build
+#   docker run --rm -it -p 4000:4000 my-website-backend-tools start
+#   docker run --rm -it -p 4000:4000 -p 9229:9229 my-website-backend-tools start --debug 0.0.0.0:9229 --watch
+#   docker run --rm my-website-backend-tools generate module users
+#
+# For `generate` or exporting `dist`, mount the relevant host directory.
+# ---------------------------------------------------------------------------
+FROM builder AS tools
+
+ENV NODE_ENV=development
+EXPOSE 4000 9229
+
+RUN test -x /app/apps/backend/node_modules/.bin/nest
+
+ENTRYPOINT ["nest"]
+CMD ["start"]
+
+# ---------------------------------------------------------------------------
+# Production runtime: only compiled output and production dependencies.
+# ---------------------------------------------------------------------------
+FROM node:24-alpine AS runtime
 
 WORKDIR /app
 
