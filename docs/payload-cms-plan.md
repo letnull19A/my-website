@@ -326,3 +326,30 @@ Login policy defaults:
 - Max failed attempts: 5.
 - After 5 failures the account is locked **indefinitely**; only `/unblock` from the configured Telegram chat clears it.
 - Sessions: HttpOnly cookie + HMAC-hashed token in `telegram-sessions`, TTL 7 days.
+
+### Container management commands (`appctl`)
+
+Официальная документация NestJS не содержит runtime-команд в ядре: `nest` CLI — это build/scaffold, а для CLI-приложений предлагается `nest-commander` или standalone application context (`NestFactory.createApplicationContext`). Управляемое состояние (auth/Payload) живёт в frontend-контейнере, поэтому команды собраны туда, а не в legacy NestJS backend.
+
+Образ содержит `appctl-client.mjs` и entrypoint `appctl`:
+
+```bash
+docker exec <container> appctl auth:status
+docker exec <container> appctl auth:send-code
+docker exec <container> appctl auth:reset-limits --force
+docker exec <container> appctl auth:clear-codes
+docker exec <container> appctl sessions:list
+docker exec <container> appctl sessions:revoke --all
+docker exec <container> appctl sessions:revoke --id <id>
+docker exec <container> appctl rate-limit:reset
+docker exec <container> appctl telegram:set-webhook
+docker exec <container> appctl migrate
+```
+
+- `appctl` — локальный Node-клиент к защищённому `/api/internal/ctl` в работающем сервере (secret `ADMIN_CLI_SECRET` или `PAYLOAD_SECRET`). Он управляет именно запущенным процессом, включая in-memory rate-limit.
+- `auth:send-code` отправляет новый код в Telegram, не требует UI.
+- `auth:reset-limits` сбрасывает attempts/lock/codes/sessions **и** in-memory rate-limit; по умолчанию **отказывает**, чтобы сохранить правило «разблокировка только через Telegram». Для аварийного доступа: `--force` или `ADMIN_CLI_ALLOW_UNLOCK=true`.
+- `rate-limit:reset` очищает только in-memory HTTP-лимиты, не снимая блокировку.
+- `sessions:revoke` немедленно отзывает сессии в БД; running-сервер увидит это на следующем запросе.
+- `migrate` применяет миграции из собранного массива; в обычном деплое миграции уже применяются `prodMigrations` на старте.
+- Сервер должен быть запущен: команды рассчитаны на `docker exec` в работающий контейнер, не на `docker run --rm`.

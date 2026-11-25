@@ -1,0 +1,292 @@
+import type { Migration, Payload } from 'payload';
+
+import type { TelegramSession, User } from '@/payload-types';
+
+import { getAdminChatId, getTelegramAdminUser } from '@/lib/auth/telegram/admin-user';
+import { sendLoginCode } from '@/lib/auth/telegram/api';
+import {
+  createLoginCode,
+  deleteCode,
+  deleteUserCodes,
+  getActiveCode,
+} from '@/lib/auth/telegram/codes';
+import { getTelegramConfig, getTelegramPolicy } from '@/lib/auth/telegram/config';
+import { isUserLocked, resetLoginLock } from '@/lib/auth/telegram/lock';
+import { deleteUserSessions } from '@/lib/auth/telegram/sessions';
+import { setTelegramWebhook } from '@/lib/auth/telegram/setup';
+import { migrations } from '@/migrations';
+import { resetRateLimits } from '@/lib/rate-limit';
+
+export class AdminCliError extends Error {}
+
+export const ADMIN_CLI_HELP = `Portfolio CMS control
+
+Usage:
+  appctl <command> [options]
+
+Auth:
+  auth:status                 Show lock, attempts, codes and sessions
+  auth:send-code              Send a fresh login code to the owner's Telegram
+  auth:reset-limits [--force] Reset login attempts/lock, codes, sessions and in-memory limits
+  auth:clear-codes            Invalidate pending login codes
+
+Sessions:
+  sessions:list               List active sessions
+  sessions:revoke --all       Revoke every session for the owner
+  sessions:revoke --id <id>   Revoke one session
+
+Rate limits:
+  rate-limit:reset            Clear in-memory HTTP rate-limit buckets now
+
+Telegram:
+  telegram:set-webhook        Register /api/telegram/webhook with Telegram
+
+Database:
+  migrate                     Apply pending Payload migrations
+
+Run against the running container:
+  docker exec <container> appctl auth:status
+
+The Telegram-only unlock policy is enforced by default. auth:reset-limits
+requires --force or ADMIN_CLI_ALLOW_UNLOCK=true.`;
+
+function hasFlag(args: string[], flag: string): boolean {
+  return args.includes(flag);
+}
+
+function flagValue(args: string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  if (index === -1) return undefined;
+  return args[index + 1];
+}
+
+function formatDate(value: null | string | undefined): string {
+  return value ? new Date(value).toISOString() : '-';
+}
+
+async function requireAdmin(payload: Payload): Promise<User> {
+  const admin = await getTelegramAdminUser(payload);
+  if (!admin) {
+    throw new AdminCliError(
+      'No admin user found. Set TELEGRAM_ADMIN_EMAIL to an existing admin or create one with SEED_ADMIN_EMAIL.',
+    );
+  }
+
+  return admin;
+}
+
+async function authStatus(payload: Payload): Promise<string> {
+  const admin = await requireAdmin(payload);
+  const policy = getTelegramPolicy();
+  const activeCode = await getActiveCode(payload, admin.id);
+  const telegram = getTelegramConfig();
+  const chatId = getAdminChatId(admin);
+  const sessions = await payload.count({
+    collection: 'telegram-sessions',
+    where: {
+      user: { equals: admin.id },
+      expiresAt: { greater_than: new Date().toISOString() },
+    },
+    overrideAccess: true,
+  });
+
+  return [
+    `Admin:            ${admin.email} (id=${admin.id})`,
+    `Roles:            ${(admin.roles ?? []).join(', ') || '-'}`,
+    `Locked:           ${isUserLocked(admin) ? 'yes' : 'no'}`,
+    `Lock until:       ${formatDate(admin.lockUntil)}`,
+    `Login attempts:   ${admin.loginAttempts ?? 0}/${policy.maxAttempts}`,
+    `Last login:       ${formatDate(admin.lastLoginAt)}`,
+    `Active code:      ${activeCode ? `yes (expires ${formatDate(activeCode.expiresAt)})` : 'no'}`,
+    `Active sessions:  ${sessions.totalDocs}`,
+    `Telegram chat:    ${chatId || 'NOT CONFIGURED'}`,
+    `Bot username:     ${telegram?.botUsername ? `@${telegram.botUsername}` : '-'}`,
+    `Telegram config:  ${telegram ? 'ready' : 'NOT CONFIGURED'}`,
+  ].join('\n');
+}
+
+async function authSendCode(payload: Payload): Promise<string> {
+  const telegram = getTelegramConfig();
+  if (!telegram) {
+    throw new AdminCliError(
+      'Telegram login is not configured: TELEGRAM_BOT_TOKEN / TELEGRAM_WEBHOOK_SECRET.',
+    );
+  }
+
+  const admin = await requireAdmin(payload);
+  if (isUserLocked(admin)) {
+    throw new AdminCliError(
+      'Account is locked. Send /unblock in Telegram (or use auth:reset-limits --force for emergency maintenance).',
+    );
+  }
+
+  const chatId = getAdminChatId(admin);
+  if (!chatId) {
+    throw new AdminCliError(
+      'Telegram chat is not configured: set TELEGRAM_ADMIN_CHAT_ID or the user telegramChatId field.',
+    );
+  }
+
+  const policy = getTelegramPolicy();
+  const created = await createLoginCode(payload, admin, 'admin-cli');
+
+  try {
+    await sendLoginCode(created.code, policy.otpTtlSeconds, chatId);
+  } catch (error) {
+    await deleteCode(payload, created.id).catch(() => undefined);
+    throw new AdminCliError(error instanceof Error ? error.message : String(error));
+  }
+
+  return [
+    `Login code sent to Telegram chat ${chatId}.`,
+    `Expires: ${formatDate(created.expiresAt)}`,
+  ].join('\n');
+}
+
+async function authResetLimits(payload: Payload, args: string[]): Promise<string> {
+  const admin = await requireAdmin(payload);
+  const force = hasFlag(args, '--force');
+  const allowed = process.env.ADMIN_CLI_ALLOW_UNLOCK === 'true' || force;
+
+  if (!allowed) {
+    throw new AdminCliError(
+      'Refusing to reset the login lock: unlock is Telegram-only. Use /unblock in Telegram, or pass --force / set ADMIN_CLI_ALLOW_UNLOCK=true for emergency maintenance.',
+    );
+  }
+
+  const warning =
+    force && process.env.ADMIN_CLI_ALLOW_UNLOCK !== 'true'
+      ? '[warn] Emergency override: resetting without the Telegram /unblock command.\n'
+      : '';
+
+  await resetLoginLock(payload, admin.id);
+  const cleared = resetRateLimits();
+
+  return `${warning}Login attempts, lock, codes, sessions and ${cleared} in-memory rate-limit bucket(s) reset for ${admin.email}.`;
+}
+
+async function authClearCodes(payload: Payload): Promise<string> {
+  const admin = await requireAdmin(payload);
+  await deleteUserCodes(payload, admin.id);
+  return `Pending login codes cleared for ${admin.email}.`;
+}
+
+async function sessionsList(payload: Payload): Promise<string> {
+  const admin = await requireAdmin(payload);
+  const { docs } = await payload.find({
+    collection: 'telegram-sessions',
+    where: {
+      user: { equals: admin.id },
+      expiresAt: { greater_than: new Date().toISOString() },
+    },
+    sort: '-createdAt',
+    limit: 100,
+    depth: 0,
+    overrideAccess: true,
+  });
+
+  if (docs.length === 0) return 'No active sessions.';
+
+  return (docs as TelegramSession[])
+    .map(
+      (session) =>
+        `id=${session.id} created=${formatDate(session.createdAt)} expires=${formatDate(
+          session.expiresAt,
+        )} lastUsed=${formatDate(session.lastUsedAt)} ip=${session.ip ?? '-'} ua=${(
+          session.userAgent ?? '-'
+        ).slice(0, 80)}`,
+    )
+    .join('\n');
+}
+
+async function sessionsRevoke(payload: Payload, args: string[]): Promise<string> {
+  const admin = await requireAdmin(payload);
+
+  if (hasFlag(args, '--all')) {
+    await deleteUserSessions(payload, admin.id);
+    return `All sessions revoked for ${admin.email}.`;
+  }
+
+  const id = flagValue(args, '--id');
+  if (!id) {
+    throw new AdminCliError('Use sessions:revoke --all or sessions:revoke --id <session id>.');
+  }
+
+  const session = (await payload
+    .findByID({
+      collection: 'telegram-sessions',
+      id,
+      depth: 0,
+      overrideAccess: true,
+    })
+    .catch(() => null)) as TelegramSession | null;
+
+  const sessionUserId = session
+    ? typeof session.user === 'object'
+      ? session.user.id
+      : session.user
+    : null;
+
+  if (!session || String(sessionUserId) !== String(admin.id)) {
+    throw new AdminCliError(`Session ${id} not found for ${admin.email}.`);
+  }
+
+  await payload.delete({
+    collection: 'telegram-sessions',
+    id: session.id,
+    overrideAccess: true,
+  });
+
+  return `Session ${id} revoked.`;
+}
+
+async function telegramSetWebhook(): Promise<string> {
+  let result: Awaited<ReturnType<typeof setTelegramWebhook>>;
+  try {
+    result = await setTelegramWebhook();
+  } catch (error) {
+    throw new AdminCliError(error instanceof Error ? error.message : String(error));
+  }
+
+  return [
+    `Bot: @${result.botUsername || 'unknown'}`,
+    `Webhook: ${result.webhookUrl}`,
+    `Webhook info: url=${result.webhookInfoUrl || '(empty)'}${
+      result.lastError ? `, last_error=${result.lastError}` : ''
+    }`,
+  ].join('\n');
+}
+
+export async function runAdminCommand(
+  payload: Payload,
+  command: string,
+  args: string[],
+): Promise<string> {
+  switch (command) {
+    case 'auth:status':
+      return authStatus(payload);
+    case 'auth:send-code':
+      return authSendCode(payload);
+    case 'auth:reset-limits':
+      return authResetLimits(payload, args);
+    case 'auth:clear-codes':
+      return authClearCodes(payload);
+    case 'sessions:list':
+      return sessionsList(payload);
+    case 'sessions:revoke':
+      return sessionsRevoke(payload, args);
+    case 'rate-limit:reset': {
+      const cleared = resetRateLimits();
+      return `Cleared ${cleared} in-memory rate-limit bucket(s).`;
+    }
+    case 'telegram:set-webhook':
+      return telegramSetWebhook();
+    case 'migrate':
+      await payload.db.migrate({ migrations: migrations as unknown as Migration[] });
+      return 'Payload migrations applied.';
+    case 'help':
+      return ADMIN_CLI_HELP;
+    default:
+      throw new AdminCliError(`Unknown command: ${command}\n\n${ADMIN_CLI_HELP}`);
+  }
+}

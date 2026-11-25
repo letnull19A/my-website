@@ -92,9 +92,9 @@ pnpm telegram:set-webhook  # зарегистрировать Telegram webhook �
 - Payload: `src/payload.config.ts`; admin `/admin`, REST `/api/*`, GraphQL `/api/graphql`. Коллекции `users`, `articles`, `cases`, `media`, `documents`; БД — Postgres + pgvector (`@payloadcms/db-postgres`), файлы — S3/MinIO/R2 (`@payloadcms/storage-s3`) или локальные `media`/`documents`.
 - RAG: `src/lib/rag/` — извлечение PDF/DOCX/TXT/MD (`unpdf`, `mammoth`), чанки, embeddings через OpenRouter (`openai/text-embedding-3-small`, 1536), raw-таблица `rag_chunks` + HNSW. Ingestion — Payload job `rag-ingest` с `autoRun` раз в минуту. Чат — `/api/chat` (OpenRouter chat completions + RAG-контекст), поиск — `/api/rag/search`.
 - Auth: `/admin` — passwordless Telegram OTP (`src/lib/auth/telegram/`, `src/components/admin/telegram-login.tsx`). 5 неверных кодов → бессрочная блокировка (`lockUntil`); разблокировка только командой `/unblock` в Telegram webhook `/api/telegram/webhook`. Сессии — HttpOnly cookie + `telegram-sessions`.
-- Деплой: Docker-образ Node SSR-сервера (`.next/standalone`, CMD `node apps/frontend/server.js`) через Dokploy (не GitHub Pages). Миграции применяются на старте через `prodMigrations`; CLI в standalone-образе нет.
+- Деплой: Docker-образ Node SSR-сервера (`.next/standalone`, entrypoint `appctl`, CMD `server` → `node apps/frontend/server.js`) через Dokploy (не GitHub Pages). Миграции применяются на старте через `prodMigrations`; Payload CLI в standalone-образе нет, управление — `appctl`.
 - Env: build-args `NEXT_PUBLIC_SITE_URL` (дефолт `https://letnull19a.github.io/my-website`) и `NEXT_PUBLIC_API_URL` (дефолт `http://localhost:4000`) инлайнятся в клиентский бандл при сборке; runtime-переменные `SITE_URL` и `API_URL` читаются на сервере в рантайме и перекрывают их.
-- Обязательные runtime env: `PAYLOAD_SECRET` (≥32 символа), `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`; опционально `TELEGRAM_BOT_USERNAME`, `TELEGRAM_ADMIN_EMAIL`, `TELEGRAM_API_BASE_URL`, `TELEGRAM_OTP_TTL_SECONDS`, `TELEGRAM_OTP_RESEND_SECONDS`, `TELEGRAM_MAX_ATTEMPTS`, `TELEGRAM_MAX_CODES_PER_HOUR`, `TELEGRAM_SESSION_TTL_HOURS`, `DATABASE_SSL`, `S3_BUCKET`/`S3_ENDPOINT`/`S3_REGION`/`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`/`S3_FORCE_PATH_STYLE`/`S3_ACL`/`S3_SIGNED_DOWNLOADS`, `MEDIA_DIR`, `DOCUMENTS_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_CHAT_MODEL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSIONS`.
+- Обязательные runtime env: `PAYLOAD_SECRET` (≥32 символа), `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`; опционально `TELEGRAM_BOT_USERNAME`, `TELEGRAM_ADMIN_EMAIL`, `TELEGRAM_API_BASE_URL`, `TELEGRAM_OTP_TTL_SECONDS`, `TELEGRAM_OTP_RESEND_SECONDS`, `TELEGRAM_MAX_ATTEMPTS`, `TELEGRAM_MAX_CODES_PER_HOUR`, `TELEGRAM_SESSION_TTL_HOURS`, `ADMIN_CLI_SECRET`, `ADMIN_CLI_ALLOW_UNLOCK`, `DATABASE_SSL`, `S3_BUCKET`/`S3_ENDPOINT`/`S3_REGION`/`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`/`S3_FORCE_PATH_STYLE`/`S3_ACL`/`S3_SIGNED_DOWNLOADS`, `MEDIA_DIR`, `DOCUMENTS_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_CHAT_MODEL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSIONS`.
 - Данные: SSR-страницы (`articles`, `cases`, home) читают Payload через Local API в `src/lib/server-api.ts`; `CONTENT_SOURCE=trpc` возвращает старый путь через NestJS. При ошибке — «данные недоступны», без подмены моками. tRPC-клиент `src/lib/trpc/client.ts` остаётся для клиентских компонентов и fallback-периода.
 - Route groups: публичный сайт — `src/app/(site)/` (свой root layout), Payload — `src/app/(payload)/` (свой root layout). Не добавлять `src/app/layout.tsx`: два root layout уже используются.
 - Аналитика: GTM (`GTM-5PLT35CF`, константа `GTM_ID` в `src/lib/site.ts`) грузится компонентом `GtmGate` **только после cookie-согласия**: `CookieBanner` пишет решение в localStorage (`src/lib/consent.ts`), `GtmGate` подписан на событие и инжектит `gtm.js` после «OK». В SSR HTML `gtm.js` не попадает никогда — не рендерить `GoogleTagManager` в layout напрямую.
@@ -134,21 +134,34 @@ docker run -p 3000:3000 \
   -e S3_BUCKET=... -e S3_ENDPOINT=... \
   -e S3_ACCESS_KEY_ID=... -e S3_SECRET_ACCESS_KEY=... \
   -e OPENROUTER_API_KEY=... \
+  -e TELEGRAM_BOT_TOKEN=... -e TELEGRAM_ADMIN_CHAT_ID=... \
+  -e TELEGRAM_WEBHOOK_SECRET=... \
   my-website-frontend
 docker run -p 4000:4000 my-website-backend
 ```
 
-- Frontend: `node:24.22.3-alpine`, из `.next/standalone` (+ `.next/static`, `public`), CMD `node apps/frontend/server.js`; healthcheck `GET /api/health`. Build-args `NEXT_PUBLIC_*` запекаются в клиентский бандл; runtime `SITE_URL`, `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter env. Payload-миграции применяются на старте через `prodMigrations`; первый старт должен быть одной репликой.
-- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC) — legacy fallback. Builder собирает через `nest build`; отдельный target `tools` содержит Nest CLI (`ENTRYPOINT ["nest"]`, `CMD ["start"]`) для команд `info`, `build`, `start`, `start --watch`, `generate` без pnpm-скриптов:
+- Frontend: `node:24.22.3-alpine`, из `.next/standalone` (+ `.next/static`, `public`, `appctl-client.mjs`); ENTRYPOINT `/usr/local/bin/appctl`, CMD `server` → `node apps/frontend/server.js`; healthcheck `GET /api/health`. Build-args `NEXT_PUBLIC_*` запекаются в клиентский бандл; runtime `SITE_URL`, `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter/Telegram env. Payload-миграции применяются на старте через `prodMigrations`; первый старт должен быть одной репликой.
+- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC) — legacy fallback.
+- Контекст — корень монорепозитория (не `./apps/frontend`).
+
+### Управление запущенным frontend-контейнером
+
+CLI `appctl` — локальный клиент к защищённому `/api/internal/ctl` работающего сервера:
 
 ```bash
-docker build --target tools -f apps/backend/Dockerfile -t my-website-backend-tools .
-docker run --rm my-website-backend-tools info
-docker run --rm my-website-backend-tools build
-docker run --rm -it -p 4000:4000 my-website-backend-tools start
+docker exec <container> appctl auth:status
+docker exec <container> appctl auth:send-code
+docker exec <container> appctl auth:reset-limits --force   # emergency; otherwise Telegram /unblock
+docker exec <container> appctl auth:clear-codes
+docker exec <container> appctl sessions:list
+docker exec <container> appctl sessions:revoke --all
+docker exec <container> appctl sessions:revoke --id <id>
+docker exec <container> appctl rate-limit:reset
+docker exec <container> appctl telegram:set-webhook
+docker exec <container> appctl migrate
 ```
 
-- Контекст — корень монорепозитория (не `./apps/frontend`).
+`auth:reset-limits` по умолчанию отказывает: разблокировка только через Telegram `/unblock`. Для аварийного сброса нужен `--force` или `ADMIN_CLI_ALLOW_UNLOCK=true`. `rate-limit:reset` очищает in-memory HTTP-лимиты работающего процесса, не снимая блокировку. `appctl` — локальный клиент к защищённому `/api/internal/ctl` в том же контейнере; сервер должен быть запущен.
 
 ## API contract
 

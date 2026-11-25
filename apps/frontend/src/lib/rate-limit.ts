@@ -47,3 +47,22 @@ export function getClientIp(req: Request): string {
 export function requestKey(req: Request, scope: string): string {
   return `${scope}:${getClientIp(req)}`;
 }
+
+/** Clear all in-memory rate-limit buckets (running process only). */
+export function resetRateLimits(scopePrefix?: string): number {
+  if (!scopePrefix) {
+    const count = buckets.size;
+    buckets.clear();
+    return count;
+  }
+
+  let count = 0;
+  for (const key of buckets.keys()) {
+    if (key.startsWith(`${scopePrefix}:`)) {
+      buckets.delete(key);
+      count += 1;
+    }
+  }
+
+  return count;
+}

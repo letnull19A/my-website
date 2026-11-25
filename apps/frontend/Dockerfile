@@ -83,10 +83,16 @@ ENV API_URL=http://localhost:4000
 COPY --from=builder /app/apps/frontend/.next/standalone ./
 COPY --from=builder /app/apps/frontend/.next/static ./apps/frontend/.next/static
 COPY --from=builder /app/apps/frontend/public ./apps/frontend/public
+COPY apps/frontend/docker/appctl-client.mjs ./apps/frontend/appctl-client.mjs
+
+# One image, two modes: `server` (default) or `appctl <command>`.
+COPY apps/frontend/docker/appctl.sh /usr/local/bin/appctl
+RUN chmod +x /usr/local/bin/appctl
 
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/api/health | grep -q '"status":"ok"' || exit 1
 
-CMD ["node", "apps/frontend/server.js"]
+ENTRYPOINT ["/usr/local/bin/appctl"]
+CMD ["server"]
