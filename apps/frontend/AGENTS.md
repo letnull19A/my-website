@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -26,42 +26,53 @@ tanstackIntent:
 
 - **Workspace package**: `frontend` (`apps/frontend/package.json`, private). Устанавливается через корень: `pnpm install --frozen-lockfile`.
 - **Package manager**: pnpm 11 (lockfile: `pnpm-lock.yaml` в корне, pinned как `pnpm@11` в `Dockerfile:6`). Внутри `apps/frontend` используй `pnpm --filter frontend <script>` из корня или `pnpm <script>` внутри директории.
-- **Next.js 16.3** — check `node_modules/next/dist/docs/` for API changes.
-- **Deployment**: SSR (`output: "standalone"` в `next.config.ts`), Docker-образ Node-сервера из `apps/frontend/.next/standalone` (CMD `node apps/frontend/server.js`) через Dokploy. `.github/workflows` удалён. Build-args: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL` (инлайнятся в клиентский бандл при сборке); runtime: `SITE_URL` (`src/lib/site.ts`), `API_URL` (`src/lib/server-api.ts`, перекрывает `NEXT_PUBLIC_API_URL` для SSR).
+- **Next.js 16.4.6 + React 19.3.1 + Payload CMS 3.94.2** — check `node_modules/next/dist/docs/` for API changes.
+- **Deployment**: SSR (`output: "standalone"` в `next.config.ts`), Docker-образ Node-сервера из `apps/frontend/.next/standalone` (CMD `node apps/frontend/server.js`) через Dokploy. `.github/workflows` удалён. Build-args: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL` (инлайнятся в клиентский бандл при сборке); runtime: `SITE_URL` (`src/lib/site.ts`), `API_URL` (legacy tRPC), `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter env. Payload-миграции применяются на старте (`prodMigrations`), CLI в standalone нет.
+- **Payload**: `src/payload.config.ts`, admin `/admin`, REST `/api/*`, GraphQL `/api/graphql`. Коллекции — `src/collections/`; типы — `src/payload-types.ts` (генерировать, не править вручную); миграции — `src/migrations/`. Админка dark-only (`admin.theme: 'dark'`).
+- **`"type": "module"` в `apps/frontend/package.json` обязателен**: без него Payload CLI (`payload generate:types`, `migrate`) падает на двойной загрузке `undici`/`CacheStorage` в CommonJS-проекте (payload#19475). Не удалять.
 - **Tailwind v4**: Uses `@tailwindcss/postcss` plugin. There is no `tailwind.config.js` — config lives in CSS via `@theme` directives and in `components.json`.
 - **shadcn/ui**: Config at `apps/frontend/components.json`. Style: `base-nova`, RSC + TSX, icons from `lucide`. Add components with `pnpm --filter frontend dlx shadcn@latest add <component>` или `npx shadcn@latest add <component>` внутри `apps/frontend`.
-- **Path aliases**: `@/*` → `apps/frontend/src/*` (set in `apps/frontend/tsconfig.json:22-24` + `apps/frontend/components.json:15-21`).
+- **Path aliases**: `@/*` → `apps/frontend/src/*` (set in `apps/frontend/tsconfig.json` + `apps/frontend/components.json`); `@payload-config` → `src/payload.config.ts`.
   - `@/components` → `src/components`, `@/components/ui` → `src/components/ui`, `@/lib` → `src/lib`, `@/lib/utils` → `src/lib/utils.ts`, `@/hooks` → `src/hooks`.
   - Обращение к компонентам — через `@/components/${componentName}` (например, `import { Button } from "@/components/ui/button"`).
   - Всегда используй алиас `@/` вместо относительных путей (`../`, `./`). Пример: `import { cn } from "@/lib/utils"` вместо `from "../../lib/utils"`.
   - Алиас резолвится через `baseUrl: "."` + `paths` в `tsconfig.json`; дополнительной настройки bundler не требуется (Next.js подхватывает автоматически).
-- **Entry points**: `src/app/layout.tsx` (root layout), `src/app/page.tsx` (home), `src/app/about/page.tsx` (about) — все относительно `apps/frontend/`.
+- **Entry points**: `src/app/(site)/layout.tsx` (публичный root layout), `src/app/(site)/page.tsx` (home), `src/app/(payload)/layout.tsx` (Payload root layout), `src/payload.config.ts`. В `src/app/` **нет** `layout.tsx`: два root layout уже используются route groups.
 - **UI library**: `@base-ui/react` + `class-variance-authority` for component variants.
 - **Design files**: `docs/design/*.pen` (Penpot references for portfolio/shadcn designs) — в корне.
-- **Theme**: Dark-only — светлой темы нет. `src/app/globals.css:67-161` defines `:root` and `.dark` with identical dark tokens (`--background: #0C0D0A`, `color-scheme: dark`). Не добавлять светлую тему, переключатель темы или `light` варианты — сайт всегда в тёмной теме.
+- **Theme**: Dark-only — светлой темы нет. `src/app/globals.css` defines `:root` and `.dark` with identical dark tokens (`--background: #0C0D0A`, `color-scheme: dark`). Не добавлять светлую тему, переключатель темы или `light` варианты — сайт всегда в тёмной теме. `src/app/global-not-found.tsx` импортирует тот же CSS для глобального 404.
 - **Аналитика**: GTM (`GTM-T53CFPJ4` = `GTM_ID` в `src/lib/site.ts`) через `@next/third-parties`. Загрузку гейтит `src/components/gtm-gate` — `gtm.js` инжектится только после cookie-согласия (`src/lib/consent.ts` + `CookieBanner`; «OK» → `accepted`, «X»/«DECLINE» → `declined`). Не рендерить `GoogleTagManager` в layout напрямую — только через `GtmGate`; в SSR HTML `gtm.js` не попадает. Клиентские события — каталог в `src/lib/analytics.ts` (обёртки над `sendGTMEvent` с комментариями, что каждая метрика отвечает): конверсии `contact_form_submit`/`chat_message_sent`, каналы `contact_channel_click`, контент `share_click`/`article_engaged`/`case_action_click`, сбой `chat_failed`. Новые события добавлять туда же, не дергать `sendGTMEvent` напрямую в компонентах.
 
 ## Monorepo notes
 
 - Код фронтенда живёт **только** в `apps/frontend/`. Импорты `@/` резолвятся внутри этого пакета, а не из корня.
 - `next.config.ts:sassOptions.includePaths` указывает на `["./src/styles", "./src"]` относительно `apps/frontend/`.
-- SSR-билд: `pnpm --filter frontend build` → `apps/frontend/.next` (standalone-сервер: `.next/standalone/server.js` + `.next/static` — копируются Dockerfile'ом). Локально: `pnpm dev:frontend` из корня или `pnpm dev` внутри `apps/frontend`. Env: build-args `NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_API_URL`; runtime `SITE_URL` / `API_URL` — см. Dockerfile.
-- Docker: **контекст — корень монорепозитория** (`docker build -f apps/frontend/Dockerfile -t my-website-frontend .`; Dockerfile поддерживает и app-context — тогда клонирует репо по `GIT_REPO`/`GIT_REF`). Builder: `pnpm install` → `pnpm --filter schemas/api build` → `next build --webpack` (Turbopack требует >1.3 ГБ RAM и падает на небольших билд-хостах). Runner: `.next/standalone` + static + public, `node apps/frontend/server.js`, healthcheck `GET /api/health`, runtime `-e API_URL=...`.
-- Backend: не импортировать напрямую `apps/backend` в frontend-коде. Взаимодействие — только tRPC (`@trpc/client` → `/trpc` + superjson, queries — `GET`) через `src/lib/trpc/`.
+- SSR-билд: `pnpm --filter frontend build` → `apps/frontend/.next` (standalone-сервер: `.next/standalone/apps/frontend/server.js` + `.next/static` — копируются Dockerfile'ом). Локально: `pnpm dev:frontend` из корня или `pnpm dev` внутри `apps/frontend`. Билд не требует БД/env: Payload инициализируется только в рантайме.
+- Docker: **контекст — корень монорепозитория** (`docker build -f apps/frontend/Dockerfile -t my-website-frontend .`; Dockerfile поддерживает и app-context — тогда клонирует репо по `GIT_REPO`/`GIT_REF`). Builder: `pnpm install` → `pnpm --filter schemas/api build` → `next build --webpack` (Turbopack требует >1.3 ГБ RAM и падает на небольших билд-хостах). Runner: `.next/standalone` + static + public, `node apps/frontend/server.js`, healthcheck `GET /api/health`, `MEDIA_DIR=/app/media`, `DOCUMENTS_DIR=/app/documents`.
+- Backend: не импортировать напрямую `apps/backend` в frontend-коде. Контент — Payload Local API; legacy tRPC (`@trpc/client` → `/trpc` + superjson) — только при `CONTENT_SOURCE=trpc` и для клиентских компонентов.
 
 ## Commands
 
 ```bash
-pnpm dev          # внутри apps/frontend — Start dev server (http://localhost:3000)
-pnpm build        # внутри apps/frontend — SSR-билд (next build → .next, standalone)
+pnpm dev          # внутри apps/frontend — Next + Payload (http://localhost:3000)
+pnpm build        # внутри apps/frontend — SSR-билд (next build --webpack → .next, standalone)
 pnpm start        # next start — локальный запуск production SSR-сервера (порт 3000)
 pnpm lint         # ESLint (flat config in eslint.config.mjs)
 pnpm storybook    # Storybook on http://localhost:6006
+
+# Payload
+pnpm payload             # CLI (payload --help)
+pnpm migrate             # применить миграции (DATABASE_URL обязателен)
+pnpm migrate:create      # сгенерировать миграцию после изменения коллекций
+pnpm generate:types      # src/payload-types.ts
+pnpm generate:importmap  # src/app/(payload)/admin/importMap.js
+pnpm seed                # apps/backend/data/db.json → Payload
 
 # Из корня (рекомендуется):
 pnpm dev:frontend
 pnpm build:frontend
 pnpm lint:frontend
+pnpm migrate
 ```
 
 ## Conventions
@@ -74,9 +85,10 @@ pnpm lint:frontend
 
 ## API
 
-- Источник правды: `packages/schemas` (zod) + `packages/api` (AppRouter). `docs/api-data-spec.md` deprecated.
+- **Контент**: источник правды — Payload Postgres. `src/lib/server-api.ts` читает Local API (`getPayload`, `overrideAccess: false` → только published) и маппит в `ArticleCardProps`/`CaseCardProps`; сигнатуры функций сохранены. `CONTENT_SOURCE=trpc` возвращает legacy-путь через NestJS.
+- **Legacy contract**: `packages/schemas` (zod) + `packages/api` (AppRouter) — для `CONTENT_SOURCE=trpc`.
 - tRPC-клиент: `src/lib/trpc/client.ts` (`httpBatchLink` → `/trpc`, superjson, `createTRPCOptionsProxy` → `trpc`), `src/lib/trpc/provider.tsx` (QueryClient) — для клиентских компонентов.
-- SSR-данные: страницы читают `articles`/`cases` через `src/lib/server-api.ts` — tRPC-запрос в рантайме (`API_URL` → `BACKEND_URL` → `NEXT_PUBLIC_API_URL` → `http://localhost:4000`), `no-store`, таймаут 5 c; при ошибке — фолбэк «данные недоступны», подмены моками нет. `src/config/` — только `social.ts` (соц-ссылки).
-- Ответы без конвертов: `articles.list` → `Article[]`, `cases.list` → `Case[]` — `data` сразу массив, не `data.items`.
-- `Case.actions[].emphasis: 'primary' | 'secondary'` — семантика из API; маппинг в варианты кнопок — в `case-card.tsx` (`resolveVariant`), UI-варианты в контракт не приходят.
+- SSR-данные: при ошибке Payload — «данные недоступны», подмены моками нет. `src/config/` — только `social.ts` (соц-ссылки).
+- **RAG**: `src/lib/rag/` — `chunk.ts`, `embed.ts` (OpenRouter embeddings), `extract.ts` (`unpdf`/`mammoth`), `store.ts` (raw `rag_chunks` + pgvector), `search.ts`. Ingestion job — `src/jobs/rag-ingest.ts` (`autoRun` каждую минуту, очередь `rag`). API: `POST /api/rag/search`, `POST /api/chat` (OpenRouter chat + RAG-контекст, UI-message stream).
+- `Case.actions[].emphasis: 'primary' | 'secondary'` — семантика из контракта; маппинг в варианты кнопок — в `case-card.tsx` (`resolveVariant`), UI-варианты в контракт не приходят.
 - Build-args запекаются в клиентский бандл при сборке: `NEXT_PUBLIC_SITE_URL` (`src/lib/site.ts`), `NEXT_PUBLIC_API_URL` (`src/lib/trpc/client.ts`); runtime-переменные `SITE_URL` / `API_URL` перекрывают их на сервере.

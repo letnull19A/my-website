@@ -1,0 +1,112 @@
+import { postgresAdapter } from '@payloadcms/db-postgres';
+import { lexicalEditor } from '@payloadcms/richtext-lexical';
+import { s3Storage } from '@payloadcms/storage-s3';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildConfig } from 'payload';
+import sharp from 'sharp';
+
+import { Articles } from '@/collections/Articles';
+import { Cases } from '@/collections/Cases';
+import { Documents } from '@/collections/Documents';
+import { Media } from '@/collections/Media';
+import { Users } from '@/collections/Users';
+import { ragIngestTask } from '@/jobs/rag-ingest';
+import { migrations } from '@/migrations';
+
+const filename = fileURLToPath(import.meta.url);
+const dirname = path.dirname(filename);
+
+const serverURL = (
+  process.env.SITE_URL ||
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  'http://localhost:3000'
+).replace(/\/$/, '');
+
+const s3Enabled = Boolean(process.env.S3_BUCKET);
+
+const s3Acl =
+  process.env.S3_ACL === 'private'
+    ? 'private'
+    : process.env.S3_ACL === 'public-read'
+      ? 'public-read'
+      : undefined;
+
+const s3SignedDownloads = process.env.S3_SIGNED_DOWNLOADS === 'true' || s3Acl === 'private';
+
+export default buildConfig({
+  serverURL,
+  admin: {
+    user: Users.slug,
+    theme: 'dark',
+    importMap: {
+      baseDir: path.resolve(dirname),
+    },
+    meta: {
+      titleSuffix: ' — Letnull19A CMS',
+    },
+  },
+  collections: [Users, Articles, Cases, Media, Documents],
+  editor: lexicalEditor(),
+  secret: process.env.PAYLOAD_SECRET || '',
+  typescript: {
+    outputFile: path.resolve(dirname, 'payload-types.ts'),
+  },
+  db: postgresAdapter({
+    pool: {
+      connectionString: process.env.DATABASE_URL || '',
+      ...(process.env.DATABASE_SSL === 'true'
+        ? { ssl: { rejectUnauthorized: false } }
+        : {}),
+    },
+    // Migrations are the only schema source of truth, in development too.
+    // Run `pnpm --filter frontend migrate` after pulling schema changes.
+    push: false,
+    migrationDir: path.resolve(dirname, 'migrations'),
+    prodMigrations: migrations,
+  }),
+  sharp,
+  plugins: [
+    s3Storage({
+      enabled: s3Enabled,
+      // Keep the schema identical in local (no S3) and production (S3) runs.
+      alwaysInsertFields: true,
+      bucket: process.env.S3_BUCKET || '',
+      acl: s3Acl,
+      config: {
+        endpoint: process.env.S3_ENDPOINT || undefined,
+        region: process.env.S3_REGION || 'auto',
+        forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+        // Omit credentials to use the AWS default provider chain (IAM roles).
+        ...(process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY
+          ? {
+              credentials: {
+                accessKeyId: process.env.S3_ACCESS_KEY_ID,
+                secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+              },
+            }
+          : {}),
+      },
+      collections: {
+        media: {
+          prefix: process.env.S3_MEDIA_PREFIX || 'media',
+          ...(s3SignedDownloads ? { signedDownloads: true } : {}),
+        },
+        documents: {
+          prefix: process.env.S3_DOCUMENTS_PREFIX || 'documents',
+          ...(s3SignedDownloads ? { signedDownloads: true } : {}),
+        },
+      },
+    }),
+  ],
+  jobs: {
+    tasks: [ragIngestTask],
+    deleteJobOnComplete: true,
+    autoRun: [
+      {
+        cron: '* * * * *',
+        queue: 'rag',
+      },
+    ],
+  },
+});

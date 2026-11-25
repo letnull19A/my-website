@@ -5,8 +5,8 @@ import { getArticlesServer, getCasesServer } from "@/lib/server-api";
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // SSR: sitemap строится в рантайме из свежих данных бэкенда
-  // (server-api сам откатывается на локальные моки при ошибке).
+  // SSR: sitemap строится в рантайме из свежих данных Payload.
+  // При ошибке server-api возвращает пустой список, а не моки.
   const [articles, cases] = await Promise.all([
     getArticlesServer(),
     getCasesServer(),

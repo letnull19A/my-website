@@ -18,7 +18,8 @@ module.exports = {
       },
     },
     {
-      // Next.js SSR (standalone-сервер через next start, порт 3000)
+      // Next.js SSR + Payload (next start, порт 3000). PAYLOAD_SECRET/DATABASE_URL
+      // and S3/OpenRouter env must be present in the PM2 process environment.
       name: "frontend",
       cwd: "apps/frontend",
       script: "node_modules/next/dist/bin/next",
@@ -26,11 +27,12 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: true,
-      max_memory_restart: "500M",
+      max_memory_restart: "1G",
       env: {
         NODE_ENV: "production",
         PORT: 3000,
         HOSTNAME: "0.0.0.0",
+        CONTENT_SOURCE: "payload",
       },
     },
   ],

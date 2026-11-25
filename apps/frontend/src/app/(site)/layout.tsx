@@ -6,7 +6,7 @@ import {
   SITE_DESCRIPTION,
   SITE_AUTHOR,
 } from "@/lib/site";
-import "./globals.css";
+import "../globals.css";
 import "@/styles/main.scss";
 import { GtmGate } from "@/components/gtm-gate";
 import { CookieBanner } from "@/components/cookie-banner";

@@ -1,19 +1,30 @@
 /**
  * Server-only слой данных для SSR.
  *
- * Импортировать только из Server Components / Route Handlers / generateMetadata.
- * Каждый запрос к бэкенду выполняется в рантайме (request time). При ошибке
- * возвращается пустой список / null — страница показывает фолбэк «данные
- * недоступны», а не подменяет реальные данные локальными моками.
+ * Источник правды — Payload (Local API, тот же процесс Next.js). Пока идёт
+ * миграция, `CONTENT_SOURCE=trpc` возвращает старое поведение через NestJS.
+ * При ошибке возвращается пустой список / null — страница показывает фолбэк
+ * «данные недоступны», а не подменяет реальные данные локальными моками.
  */
 import { createTRPCClient, httpBatchLink } from '@trpc/client';
 import superjson from 'superjson';
 import type { AppRouter } from '@my-website/api';
-import type { Article, Case } from '@my-website/schemas';
+import type { Article as ArticleContract, Case as CaseContract } from '@my-website/schemas';
+import { getPayload } from 'payload';
+import config from '@payload-config';
+
 import type { ArticleCardProps } from '@/components/article-card';
 import type { CaseCardProps } from '@/components/case-card';
+import type { Article, Case as CaseStudy } from '@/payload-types';
 
 const FETCH_TIMEOUT_MS = 5000;
+const MAX_DOCS = 200;
+
+type ContentSource = 'payload' | 'trpc';
+
+function getContentSource(): ContentSource {
+  return process.env.CONTENT_SOURCE === 'trpc' ? 'trpc' : 'payload';
+}
 
 /** Базовый URL бэкенда для серверного рендера (читается в рантайме). */
 export function getServerApiBaseUrl(): string {
@@ -51,14 +62,68 @@ function createServerTrpcClient() {
   };
 }
 
-function logSsrError(fn: string, error: unknown, baseUrl: string) {
-  console.error(
-    `[ssr] ${fn} failed. Resolved backend: ${baseUrl}/trpc. Check the API_URL/BACKEND_URL/NEXT_PUBLIC_API_URL env of the frontend container.`,
-    error,
-  );
+function logSsrError(fn: string, error: unknown, source: string) {
+  console.error(`[ssr] ${fn} failed (source: ${source}).`, error);
+}
+
+function toDateOnly(value: null | string | undefined): string | undefined {
+  if (!value) return undefined;
+  return value.slice(0, 10);
+}
+
+function mediaUrl(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const url = (value as { url?: unknown }).url;
+  return typeof url === 'string' && url ? url : undefined;
 }
 
 export function mapArticleToCard(a: Article): ArticleCardProps {
+  return {
+    slug: a.slug,
+    title: a.title,
+    description: a.description,
+    subtitle: a.subtitle,
+    date: toDateOnly(a.date),
+    readTime: a.readTime,
+    category: a.category,
+    content: a.content,
+    coverImage: mediaUrl(a.coverImage) ?? a.coverImageSrc ?? undefined,
+    readHref: `/articles/${a.slug}`,
+  };
+}
+
+export function mapCaseToCard(c: CaseStudy): CaseCardProps {
+  return {
+    slug: c.slug,
+    title: c.title,
+    role: c.role,
+    description: c.description,
+    fullTitle: c.fullTitle,
+    subtitle: c.subtitle,
+    logo: c.logo,
+    actions: (c.actions ?? []).map((a) => ({
+      id: a.key,
+      label: a.label,
+      href: a.href,
+      emphasis: a.emphasis ?? undefined,
+    })),
+    meta: c.meta
+      ? {
+          role: c.meta.role,
+          duration: c.meta.duration,
+          status: c.meta.status,
+          stack: c.meta.stack,
+        }
+      : undefined,
+    problem: c.problem,
+    solution: c.solution,
+    results: c.results,
+    previewImageSrc: mediaUrl(c.previewImage) ?? c.previewImageSrc ?? undefined,
+    previewCaption: c.previewCaption ?? undefined,
+  };
+}
+
+function mapContractArticleToCard(a: ArticleContract): ArticleCardProps {
   return {
     slug: a.slug,
     title: a.title,
@@ -73,7 +138,7 @@ export function mapArticleToCard(a: Article): ArticleCardProps {
   };
 }
 
-export function mapCaseToCard(c: Case): CaseCardProps {
+function mapContractCaseToCard(c: CaseContract): CaseCardProps {
   return {
     slug: c.slug,
     title: c.title,
@@ -97,46 +162,142 @@ export function mapCaseToCard(c: Case): CaseCardProps {
   };
 }
 
-export async function getArticlesServer(): Promise<ArticleCardProps[]> {
+async function getArticlesFromPayload(): Promise<ArticleCardProps[]> {
+  const payload = await getPayload({ config });
+  const { docs } = await payload.find({
+    collection: 'articles',
+    depth: 1,
+    limit: MAX_DOCS,
+    sort: 'date',
+    overrideAccess: false,
+  });
+
+  return docs.map(mapArticleToCard);
+}
+
+async function getCasesFromPayload(): Promise<CaseCardProps[]> {
+  const payload = await getPayload({ config });
+  const { docs } = await payload.find({
+    collection: 'cases',
+    depth: 1,
+    limit: MAX_DOCS,
+    sort: 'id',
+    overrideAccess: false,
+  });
+
+  return docs.map(mapCaseToCard);
+}
+
+async function getArticleBySlugFromPayload(slug: string): Promise<ArticleCardProps | null> {
+  const payload = await getPayload({ config });
+  const { docs } = await payload.find({
+    collection: 'articles',
+    depth: 1,
+    limit: 1,
+    where: { slug: { equals: slug } },
+    overrideAccess: false,
+  });
+
+  return docs[0] ? mapArticleToCard(docs[0]) : null;
+}
+
+async function getCaseBySlugFromPayload(slug: string): Promise<CaseCardProps | null> {
+  const payload = await getPayload({ config });
+  const { docs } = await payload.find({
+    collection: 'cases',
+    depth: 1,
+    limit: 1,
+    where: { slug: { equals: slug } },
+    overrideAccess: false,
+  });
+
+  return docs[0] ? mapCaseToCard(docs[0]) : null;
+}
+
+async function getArticlesFromTrpc(): Promise<ArticleCardProps[]> {
   const { baseUrl, client } = createServerTrpcClient();
   try {
     const data = await client.articles.list.query();
-    return data.map(mapArticleToCard);
+    return data.map(mapContractArticleToCard);
   } catch (error) {
     logSsrError('articles.list', error, baseUrl);
     return [];
   }
 }
 
-export async function getCasesServer(): Promise<CaseCardProps[]> {
+async function getCasesFromTrpc(): Promise<CaseCardProps[]> {
   const { baseUrl, client } = createServerTrpcClient();
   try {
     const data = await client.cases.list.query();
-    return data.map(mapCaseToCard);
+    return data.map(mapContractCaseToCard);
   } catch (error) {
     logSsrError('cases.list', error, baseUrl);
     return [];
   }
 }
 
-export async function getArticleBySlugServer(slug: string): Promise<ArticleCardProps | null> {
+async function getArticleBySlugFromTrpc(slug: string): Promise<ArticleCardProps | null> {
   const { baseUrl, client } = createServerTrpcClient();
   try {
     const data = await client.articles.bySlug.query({ slug });
-    return data ? mapArticleToCard(data) : null;
+    return data ? mapContractArticleToCard(data) : null;
   } catch (error) {
     logSsrError(`articles.bySlug(${slug})`, error, baseUrl);
     return null;
   }
 }
 
-export async function getCaseBySlugServer(slug: string): Promise<CaseCardProps | null> {
+async function getCaseBySlugFromTrpc(slug: string): Promise<CaseCardProps | null> {
   const { baseUrl, client } = createServerTrpcClient();
   try {
     const data = await client.cases.bySlug.query({ slug });
-    return data ? mapCaseToCard(data) : null;
+    return data ? mapContractCaseToCard(data) : null;
   } catch (error) {
     logSsrError(`cases.bySlug(${slug})`, error, baseUrl);
+    return null;
+  }
+}
+
+export async function getArticlesServer(): Promise<ArticleCardProps[]> {
+  if (getContentSource() === 'trpc') return getArticlesFromTrpc();
+
+  try {
+    return await getArticlesFromPayload();
+  } catch (error) {
+    logSsrError('payload articles', error, 'payload');
+    return [];
+  }
+}
+
+export async function getCasesServer(): Promise<CaseCardProps[]> {
+  if (getContentSource() === 'trpc') return getCasesFromTrpc();
+
+  try {
+    return await getCasesFromPayload();
+  } catch (error) {
+    logSsrError('payload cases', error, 'payload');
+    return [];
+  }
+}
+
+export async function getArticleBySlugServer(slug: string): Promise<ArticleCardProps | null> {
+  if (getContentSource() === 'trpc') return getArticleBySlugFromTrpc(slug);
+
+  try {
+    return await getArticleBySlugFromPayload(slug);
+  } catch (error) {
+    logSsrError(`payload articles.bySlug(${slug})`, error, 'payload');
+    return null;
+  }
+}
+
+export async function getCaseBySlugServer(slug: string): Promise<CaseCardProps | null> {
+  if (getContentSource() === 'trpc') return getCaseBySlugFromTrpc(slug);
+
+  try {
+    return await getCaseBySlugFromPayload(slug);
+  } catch (error) {
+    logSsrError(`payload cases.bySlug(${slug})`, error, 'payload');
     return null;
   }
 }

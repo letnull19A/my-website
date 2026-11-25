@@ -26,8 +26,15 @@ tanstackIntent:
 ```
 my-website/
 ├── apps/
-│   ├── frontend/            # Next.js 16.3 — SSR (standalone), tRPC
+│   ├── frontend/            # Next.js 16.4 + Payload CMS 3.94 — SSR (standalone)
 │   │   ├── src/
+│   │   │   ├── app/(site)/          # публичный сайт (свой root layout)
+│   │   │   ├── app/(payload)/       # Payload admin + REST/GraphQL (свой root layout)
+│   │   │   ├── collections/         # Users, Articles, Cases, Media, Documents
+│   │   │   ├── lib/rag/             # ingestion, embeddings, pgvector search
+│   │   │   ├── migrations/          # Payload migrations + rag_chunks
+│   │   │   ├── payload.config.ts
+│   │   │   └── payload-types.ts     # generated
 │   │   ├── public/
 │   │   ├── Dockerfile       # из контекста корня: docker build -f apps/frontend/Dockerfile .
 │   │   ├── package.json     # name: frontend
@@ -51,6 +58,7 @@ my-website/
 
 ## Package manager
 
+- **Node 24.22.3+** — требование Payload 3.94.2 (`^22.23.5 || ^24.22.3 || >=26.13.1`). Node 24.14.1 не подходит; используй `nvm use 24.22.3` (или Docker `node:24.22.3-alpine`).
 - **pnpm 11** — единственный пакетный менеджер. Используй `pnpm install`, не `npm install`.
 - Lockfile: `pnpm-lock.yaml` в корне (единый для всех workspace).
 - Workspace объявлен в `pnpm-workspace.yaml` как `packages: ["apps/*", "packages/*"]`.
@@ -61,27 +69,40 @@ my-website/
 
 ```bash
 pnpm install              # установить зависимости всех workspace
-pnpm dev:frontend          # Next.js dev server (http://localhost:3000)
+pnpm dev:frontend          # Next.js + Payload dev server (http://localhost:3000)
 pnpm dev:backend           # NestJS dev (http://localhost:4000, watch)
-pnpm build:frontend        # pnpm --filter frontend build -> apps/frontend/.next (standalone SSR)
+pnpm build:frontend        # schemas/api build -> frontend build -> apps/frontend/.next (standalone SSR)
 pnpm lint:frontend         # pnpm --filter frontend lint
 pnpm build                 # алиас build:frontend
+
+# Payload (из корня)
+pnpm migrate               # применить миграции (нужен DATABASE_URL)
+pnpm migrate:create        # сгенерировать миграцию после изменения коллекций
+pnpm generate:types        # src/payload-types.ts
+pnpm generate:importmap    # src/app/(payload)/admin/importMap.js
+pnpm seed                  # залить apps/backend/data/db.json в Payload
 ```
 
 ## Приложения
 
 ### frontend — `apps/frontend`
 
-- Next.js 16.3, SSR (`output: "standalone"`), Tailwind v4, shadcn/ui (`base-nova`), `lucide`, `@base-ui/react`, Storybook, tRPC (`@trpc/client`, `@trpc/tanstack-react-query`, `@tanstack/react-query`, `superjson`), `@next/third-parties`.
-- Деплой: Docker-образ Node SSR-сервера (`.next/standalone`, CMD `node apps/frontend/server.js`) через Dokploy (не GitHub Pages).
-- Env: build-args `NEXT_PUBLIC_SITE_URL` (дефолт `https://letnull19a.github.io/my-website`) и `NEXT_PUBLIC_API_URL` (дефолт `http://localhost:4000`) инлайнятся в клиентский бандл при сборке; runtime-переменные `SITE_URL` (`src/lib/site.ts`) и `API_URL` (`src/lib/server-api.ts`) читаются на сервере в рантайме и перекрывают их.
-- Данные: SSR-страницы (`articles`, `cases`, home) читают данные в рантайме через `src/lib/server-api.ts` (tRPC, `no-store`, таймаут 5 c; при ошибке — фолбэк «данные недоступны», без подмены моками). tRPC-клиент `src/lib/trpc/client.ts` (`httpBatchLink` → `/trpc` + superjson + `createTRPCOptionsProxy`) + `provider.tsx` (QueryClient) — для клиентских компонентов.
+- Next.js 16.4.6, React 19.3.1, Payload CMS 3.94.2 (Next.js-native), SSR (`output: "standalone"`), Tailwind v4, shadcn/ui (`base-nova`), `lucide`, `@base-ui/react`, Storybook, tRPC (`@trpc/client`, `@trpc/tanstack-react-query`, `@tanstack/react-query`, `superjson`), `@next/third-parties`.
+- Payload: `src/payload.config.ts`; admin `/admin`, REST `/api/*`, GraphQL `/api/graphql`. Коллекции `users`, `articles`, `cases`, `media`, `documents`; БД — Postgres + pgvector (`@payloadcms/db-postgres`), файлы — S3/MinIO/R2 (`@payloadcms/storage-s3`) или локальные `media`/`documents`.
+- RAG: `src/lib/rag/` — извлечение PDF/DOCX/TXT/MD (`unpdf`, `mammoth`), чанки, embeddings через OpenRouter (`openai/text-embedding-3-small`, 1536), raw-таблица `rag_chunks` + HNSW. Ingestion — Payload job `rag-ingest` с `autoRun` раз в минуту. Чат — `/api/chat` (OpenRouter chat completions + RAG-контекст), поиск — `/api/rag/search`.
+- Деплой: Docker-образ Node SSR-сервера (`.next/standalone`, CMD `node apps/frontend/server.js`) через Dokploy (не GitHub Pages). Миграции применяются на старте через `prodMigrations`; CLI в standalone-образе нет.
+- Env: build-args `NEXT_PUBLIC_SITE_URL` (дефолт `https://letnull19a.github.io/my-website`) и `NEXT_PUBLIC_API_URL` (дефолт `http://localhost:4000`) инлайнятся в клиентский бандл при сборке; runtime-переменные `SITE_URL` и `API_URL` читаются на сервере в рантайме и перекрывают их.
+- Обязательные runtime env: `PAYLOAD_SECRET` (≥32 символа), `DATABASE_URL`; опционально `DATABASE_SSL`, `S3_BUCKET`/`S3_ENDPOINT`/`S3_REGION`/`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`/`S3_FORCE_PATH_STYLE`/`S3_ACL`/`S3_SIGNED_DOWNLOADS`, `MEDIA_DIR`, `DOCUMENTS_DIR`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_CHAT_MODEL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSIONS`.
+- Данные: SSR-страницы (`articles`, `cases`, home) читают Payload через Local API в `src/lib/server-api.ts`; `CONTENT_SOURCE=trpc` возвращает старый путь через NestJS. При ошибке — «данные недоступны», без подмены моками. tRPC-клиент `src/lib/trpc/client.ts` остаётся для клиентских компонентов и fallback-периода.
+- Route groups: публичный сайт — `src/app/(site)/` (свой root layout), Payload — `src/app/(payload)/` (свой root layout). Не добавлять `src/app/layout.tsx`: два root layout уже используются.
 - Аналитика: GTM (`GTM-5PLT35CF`, константа `GTM_ID` в `src/lib/site.ts`) грузится компонентом `GtmGate` **только после cookie-согласия**: `CookieBanner` пишет решение в localStorage (`src/lib/consent.ts`), `GtmGate` подписан на событие и инжектит `gtm.js` после «OK». В SSR HTML `gtm.js` не попадает никогда — не рендерить `GoogleTagManager` в layout напрямую.
 - Алиасы: `@/*` → `apps/frontend/src/*`.
 - Тёмная тема only.
 - Подробнее: [`apps/frontend/AGENTS.md`](apps/frontend/AGENTS.md)
 
 ### backend — `apps/backend`
+
+> Legacy fallback. Контент уже живёт в Payload; NestJS используется только при `CONTENT_SOURCE=trpc` и для старого `/ai-chat`. После parity удаляется.
 
 - NestJS 12 Fastify (`@nestjs/platform-fastify`, `@fastify/cors`), tRPC (`@trpc/server` + `fastifyTRPCPlugin`) — без Swagger, без REST-эндпоинтов articles/cases.
 - Данные: `apps/backend/data/db.json` (через `DbService` → `DataSources`). `DbService` валидирует `db.json` zod-схемами при старте — fail-fast при невалидных данных.
@@ -104,33 +125,47 @@ docker build -f apps/frontend/Dockerfile -t my-website-frontend . \
   --build-arg NEXT_PUBLIC_SITE_URL=https://example.com
 docker build -f apps/backend/Dockerfile -t my-website-backend .
 
-docker run -p 3000:3000 my-website-frontend
+docker run -p 3000:3000 \
+  -e PAYLOAD_SECRET=... \
+  -e DATABASE_URL=postgres://... \
+  -e SITE_URL=https://example.com \
+  -e S3_BUCKET=... -e S3_ENDPOINT=... \
+  -e S3_ACCESS_KEY_ID=... -e S3_SECRET_ACCESS_KEY=... \
+  -e OPENROUTER_API_KEY=... \
+  my-website-frontend
 docker run -p 4000:4000 my-website-backend
 ```
 
-- Frontend: `node:24-alpine`, из `.next/standalone` (+ `.next/static`, `public`), CMD `node apps/frontend/server.js`; healthcheck `GET /api/health`. Build-args `NEXT_PUBLIC_*` запекаются в клиентский бандл; runtime `-e API_URL=...` — URL бэкенда для SSR.
-- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC).
+- Frontend: `node:24.22.3-alpine`, из `.next/standalone` (+ `.next/static`, `public`), CMD `node apps/frontend/server.js`; healthcheck `GET /api/health`. Build-args `NEXT_PUBLIC_*` запекаются в клиентский бандл; runtime `SITE_URL`, `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter env. Payload-миграции применяются на старте через `prodMigrations`; первый старт должен быть одной репликой.
+- Backend: `node:24-alpine`, `node dist/main.js` (Fastify, tRPC) — legacy fallback.
 - Контекст — корень монорепозитория (не `./apps/frontend`).
 
 ## API contract
 
-- Префикс tRPC: `/trpc` (без версионирования).
-- Источник правды: `packages/schemas` (zod-схемы) + `packages/api` (AppRouter). `docs/api-data-spec.md` deprecated.
-- Валидация: zod (input в процедурах, `db.json` — в `DbService` на старте), типы — `z.infer`. Код и есть документация.
-- Ответы без конвертов: `articles.list` → `Article[]`, `articles.bySlug` → `Article`, `cases.list` → `Case[]`, `cases.bySlug` → `Case` (NOT_FOUND если нет), `health.ping` → `{ status: 'ok', uptime }`.
-- Транспорт: queries — `GET` (`?input={"json":{...}}` в superjson-формате), mutations — `POST`; клиент — `httpBatchLink` + superjson.
+- **Контент (articles/cases)**: источник правды — Payload Postgres. Публичный SSR читает Local API (`src/lib/server-api.ts`), без HTTP-хопа. REST `/api/*` и GraphQL `/api/graphql` — админка/интеграции.
+- **Legacy tRPC**: `/trpc` (NestJS, порт 4000) остаётся fallback до parity. Включается `CONTENT_SOURCE=trpc`; контракт — `packages/schemas` + `packages/api`.
+- Валидация Payload: поля коллекций + access/hooks; `db.json` валидируется zod только в legacy-контуре.
+- Ответы без конвертов: `articles.list` → `Article[]`, `cases.list` → `Case[]`; Payload-мапперы возвращают те же `ArticleCardProps`/`CaseCardProps`.
+- RAG: `POST /api/rag/search` → `{ results: RagSearchResult[] }` (только `visibility=public`); `/api/chat` — UI-message stream (text-delta + data-attachment).
 
 ## Границы ответственности
 
 - Инфраструктурный агент: монорепозиторий, workspace, Docker (root-context), шареные пакеты — **завершён**.
-- API — через tRPC (`packages/api`), Fastify, без Swagger.
-- Frontend-агент: компоненты, tRPC-интеграция секций, стили.
+- CMS: Payload внутри `apps/frontend` (admin/REST/GraphQL, Local API, миграции, jobs, RAG).
+- Legacy API: NestJS/tRPC (`packages/api`, `apps/backend`) — только fallback, выводится после parity.
+- Frontend-агент: компоненты, Payload-интеграция секций, стили.
 
 ## Где что искать
 
-- Контракт: `packages/schemas/src/`, `packages/api/src/`
-- Моки: `apps/backend/data/db.json`
-- Nest entry: `apps/backend/src/main.ts` (Fastify + fastifyTRPCPlugin)
-- Frontend клиент: `apps/frontend/src/lib/trpc/`
-- Аналитика/consent: `apps/frontend/src/lib/consent.ts`, `apps/frontend/src/components/gtm-gate/`
+- **Payload config**: `apps/frontend/src/payload.config.ts`
+- **Коллекции**: `apps/frontend/src/collections/`
+- **Миграции**: `apps/frontend/src/migrations/` (+ raw `rag_chunks`)
+- **Payload admin**: `apps/frontend/src/app/(payload)/`
+- **RAG**: `apps/frontend/src/lib/rag/`, job `apps/frontend/src/jobs/rag-ingest.ts`
+- **Seed**: `apps/frontend/src/scripts/seed.ts` (источник — `apps/backend/data/db.json`)
+- **Legacy contract**: `packages/schemas/src/`, `packages/api/src/`
+- **Nest entry**: `apps/backend/src/main.ts` (Fastify + fastifyTRPCPlugin)
+- **Frontend tRPC client**: `apps/frontend/src/lib/trpc/`
+- **Аналитика/consent**: `apps/frontend/src/lib/consent.ts`, `apps/frontend/src/components/gtm-gate/`
+- **План миграции**: `docs/payload-cms-plan.md`
 - Общие правила: `AGENTS.md` в корне

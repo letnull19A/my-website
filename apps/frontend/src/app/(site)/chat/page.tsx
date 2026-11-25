@@ -183,7 +183,10 @@ function ChatPageInner() {
     return () => clearInterval(t);
   }, []);
 
-  const runStream = async (assistantId: string) => {
+  const runStream = async (
+    assistantId: string,
+    conversation: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ) => {
     const ctrl = new AbortController();
     const guard = window.setTimeout(() => ctrl.abort(), STREAM_TIMEOUT_MS);
     setStreamingId(assistantId);
@@ -191,7 +194,7 @@ function ChatPageInner() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [] }),
+        body: JSON.stringify({ messages: conversation }),
         signal: ctrl.signal,
       });
       if (!res.ok || !res.body) throw new Error(`Chat ${res.status}`);
@@ -264,6 +267,15 @@ function ChatPageInner() {
     trackChatMessageSent();
     setFailed(false);
     setQuery('');
+
+    const conversation = [
+      ...msgs
+        .filter((message) => message.text.trim())
+        .slice(-8)
+        .map((message) => ({ role: message.role, content: message.text })),
+      { role: 'user' as const, content: clean },
+    ];
+
     setMsgs((prev) => [
       ...prev,
       { id: nextId(), role: 'user', text: clean, attachments: [], at: nowTime() },
@@ -276,7 +288,7 @@ function ChatPageInner() {
         { id: assistantId, role: 'assistant', text: '', attachments: [], at: nowTime() },
       ]);
       setThinking(false);
-      void runStream(assistantId).finally(() => {
+      void runStream(assistantId, conversation).finally(() => {
         busyRef.current = false;
       });
     }, THINKING_DELAY_MS);

@@ -1,0 +1,21 @@
+import * as migration_20261125_181945 from './20261125_181945';
+import * as migration_20261125_182000_rag_chunks from './20261125_182000_rag_chunks';
+import * as migration_20261125_183444 from './20261125_183444';
+
+export const migrations = [
+  {
+    up: migration_20261125_181945.up,
+    down: migration_20261125_181945.down,
+    name: '20261125_181945',
+  },
+  {
+    up: migration_20261125_182000_rag_chunks.up,
+    down: migration_20261125_182000_rag_chunks.down,
+    name: '20261125_182000_rag_chunks',
+  },
+  {
+    up: migration_20261125_183444.up,
+    down: migration_20261125_183444.down,
+    name: '20261125_183444'
+  },
+];

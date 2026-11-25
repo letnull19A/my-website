@@ -1,5 +1,5 @@
 # Stage 1: Build frontend (SSR, standalone) — supports both repo root and apps/frontend as build context
-FROM node:24-alpine AS builder
+FROM node:24.22.3-alpine AS builder
 
 WORKDIR /app
 
@@ -39,18 +39,21 @@ RUN set -e; \
 
 RUN pnpm install --frozen-lockfile --dangerously-allow-all-builds 2>&1 | tail -n 20
 
+# webpack-сборка вместо Turbopack по умолчанию: ей нужно в разы меньше
+# RAM (Turbopack требует >1.3 ГБ и падает на небольших билд-хостах),
+# результат (standalone-сервер) идентичен.
 RUN pnpm --filter @my-website/schemas build && \
     pnpm --filter @my-website/api build && \
-    # webpack-сборка вместо Turbopack по умолчанию: ей нужно в разы меньше
-    # RAM (Turbopack требует >1.3 ГБ и падает на небольших билд-хостах),
-    # результат (standalone-сервер) идентичен.
     pnpm --filter frontend exec next build --webpack && \
+    rm -rf /app/apps/frontend/.next/cache \
+           /app/apps/frontend/.next/standalone/apps/frontend/.next/cache \
+           /app/apps/frontend/.next/standalone/apps/frontend/.next/dev/cache && \
     npm uninstall -g pnpm && \
     npm cache clean --force && \
     rm -rf /root/.local/share/pnpm /root/.cache
 
 # Stage 2: Minimal Node SSR runtime (Next.js standalone server)
-FROM node:24-alpine AS runner
+FROM node:24.22.3-alpine AS runner
 
 WORKDIR /app
 
@@ -58,9 +61,20 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
-# Runtime backend URL for SSR data fetching (server components read it per request).
-# Override at run time, e.g. `-e API_URL=http://backend:4000`.
-# Falls back to NEXT_PUBLIC_API_URL, then http://localhost:4000 (see src/lib/server-api.ts).
+
+# Payload runtime configuration. Provide these from Dokploy / docker run:
+#   PAYLOAD_SECRET (>= 32 chars), DATABASE_URL, SITE_URL,
+#   S3_BUCKET/S3_ENDPOINT/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY,
+#   OPENROUTER_API_KEY, OPENROUTER_CHAT_MODEL.
+# CONTENT_SOURCE=trpc keeps the legacy NestJS API as the SSR data source.
+ENV CONTENT_SOURCE=payload
+
+# Local upload fallback (used only when S3_BUCKET is empty).
+ENV MEDIA_DIR=/app/media
+ENV DOCUMENTS_DIR=/app/documents
+RUN mkdir -p /app/media /app/documents
+
+# Legacy tRPC backend URL for CONTENT_SOURCE=trpc (server-side only).
 ENV API_URL=http://localhost:4000
 
 # Monorepo standalone layout: server entry lands at apps/frontend/server.js

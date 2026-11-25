@@ -25,3 +25,14 @@ coverage
 storybook-static
 opencode.json
 tsconfig.tsbuildinfo
+**/node_modules
+**/.next
+**/out
+**/dist
+**/build
+**/coverage
+**/storybook-static
+**/.env*
+**/tsconfig.tsbuildinfo
+**/media
+**/documents

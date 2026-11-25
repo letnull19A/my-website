@@ -21,6 +21,8 @@
 /apps/frontend/.next/
 /apps/frontend/out/
 /out/
+/apps/frontend/media/
+/apps/frontend/documents/
 
 # production
 /build

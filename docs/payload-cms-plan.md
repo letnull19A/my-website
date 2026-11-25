@@ -1,0 +1,298 @@
+# Evolutionary Plan: Payload CMS для статей и RAG-документов
+
+## Target State
+
+- **Reference (что сохраняем):**
+  - Публичные URL: `/`, `/articles`, `/articles/[slug]`, `/cases`, `/cases/[slug]`, `/chat`.
+  - Контракт данных статей/кейсов: `packages/schemas/src/article.ts`, `packages/schemas/src/case.ts`.
+  - Текущие данные: `apps/backend/data/db.json`.
+  - SSR-слой: `apps/frontend/src/lib/server-api.ts` (сейчас tRPC → NestJS).
+- **Target (что строим):**
+  - Payload CMS 3.94.x внутри `apps/frontend` (админка `/admin`, REST `/api`).
+  - Postgres + pgvector как БД.
+  - Коллекции `users`, `articles`, `cases`, `media`, `documents`, `rag-chunks` (скрытая).
+  - Загрузка PDF/DOCX/TXT/MD → извлечение текста → чанки → embeddings → pgvector.
+  - SSR читает контент через Payload Local API, без HTTP-хопа в NestJS.
+  - RAG-поиск используется в `/api/chat`.
+- **Non-negotiable rules:**
+  - Тёмная тема и текущий UI не меняются.
+  - Публичные URL и `ArticleCardProps`/`CaseCardProps` остаются прежними.
+  - Docker-сборка из корня монорепозитория, `output: "standalone"`, Dokploy.
+  - Никаких моков вместо реальных данных: при ошибке — «данные недоступны».
+  - Payload 3.x stable, не 4.0 beta.
+
+## Current Baseline
+
+### Known facts (проверено)
+
+- `apps/frontend`: Next.js `16.3.0`, React `19.2.8`, `output: "standalone"`, Docker из корня, `next build --webpack`.
+- `payload@3.94.2` (latest stable на 2026-11-24) требует:
+  - Node `^22.23.5 || ^24.22.3 || >=26.13.1`;
+  - Next `>=16.4.5 <17.0.0`;
+  - React `~19.2.9 || ^19.3.1` (для `@payloadcms/richtext-lexical`).
+- `next@16.4.6` и `react@19.3.1` — актуальные версии, удовлетворяют Payload.
+- Payload 3 — Next.js-native: Local API работает только в том же процессе, что и Next.
+- Официальный Docker-путь Payload использует `output: "standalone"` и `prodMigrations` для Postgres.
+- Jobs Queue официально рекомендован для «create vector embeddings from documents».
+- Официальный AI auto-embedding Payload — Enterprise-функция. В OSS embeddings делаются самостоятельно (jobs + pgvector).
+- В репозитории нет Postgres/S3/MinIO конфигурации; деплой — Dokploy.
+- Корневой layout сайта: `apps/frontend/src/app/layout.tsx`. Payload требует отдельный root layout в `(payload)`.
+- В `apps/frontend/src/app` уже есть `api/chat` и `api/health`.
+
+### Assumptions (актуальные)
+
+- Postgres пользователя доступен из приложения и уже содержит pgvector. Confidence: high (подтверждено).
+- Есть S3-совместимое хранилище (MinIO/R2). Confidence: high (подтверждено).
+- OpenRouter доступен для embeddings и chat completions. Confidence: high (docs проверены).
+- Редактор один (владелец), multi-tenant не нужен. Confidence: high.
+
+### Superseded assumptions
+
+- ~~Поднимаем Postgres 17 + pgvector в Dokploy~~ — заменено решением использовать существующий Postgres пользователя.
+- ~~Embeddings через OpenAI API или локальный Ollama~~ — заменено решением использовать OpenRouter.
+- ~~Storage через постоянный Docker volume~~ — заменено решением использовать S3/MinIO/R2.
+
+### Confidence
+
+- Техническая совместимость и архитектура: **high**.
+- Инфраструктурные детали (доступ к БД/S3 из контейнера): **medium** — проверить после получения env.
+
+## Evolution Log
+
+### Step 1. Проверка совместимости версий
+
+- **Hypothesis:** текущий Next 16.3 можно оставить.
+- **Check:** npm registry `payload@3.94.2`, `@payloadcms/next@3.94.2`, официальная Installation docs.
+- **Finding:** Payload 3.94.2 требует Next `>=16.4.5`, React `19.2.9+`, Node `24.22.3+`. Проект на Next `16.3.0`, React `19.2.8`.
+- **Decision:** обновить в `apps/frontend`: Next → `16.4.6`, React/React DOM → `19.3.1`, Node-образ → `node:24.22.3-alpine` (или новее 24.x). Payload → `3.94.2`.
+- **Consequence:** отдельный маленький PR «upgrade Next/React» до добавления Payload; иначе `pnpm install` и runtime Payload будут несовместимы.
+- **Next step:** Step 2 — выбрать место для Payload.
+
+### Step 2. Где живёт Payload: встроенный или отдельный app
+
+- **Hypothesis:** чище сделать `apps/cms` отдельным Next-приложением.
+- **Check:** официальная установка «Adding to an existing app», Local API docs, standalone deployment, monorepo pnpm.
+- **Finding:** Payload 3 — это набор route handlers и admin UI внутри Next.js. Local API (`getPayload`) доступен только в том же процессе. Отдельный `apps/cms` означает HTTP-запросы, CORS/CSRF, два деплоя, две версии Next и рассинхронизацию типов.
+- **Decision:** встроить Payload в `apps/frontend`. Один Next-процесс, один Docker-образ, один деплой.
+- **Rejected alternatives:**
+  - `apps/cms` — больше инфраструктуры без выгоды для одного сайта.
+  - Payload внутри NestJS — Payload 3 не поддерживает Express/Nest как хост.
+  - Payload Cloud — лишняя стоимость, меньше контроля.
+- **Consequence:** нужно перестроить route groups и обновить Dockerfile; зато SSR получает контент напрямую.
+- **Next step:** Step 3 — выбрать БД.
+
+### Step 3. База данных: Postgres + pgvector
+
+- **Hypothesis:** SQLite достаточно для портфолио.
+- **Check:** Payload DB adapters, RAG requirements, pgvector docs, jobs queue.
+- **Finding:** SQLite не даёт нормального vector search; MongoDB требует Atlas/векторного индекса. Postgres + pgvector — единственный путь, где контент Payload и embeddings лежат в одной БД.
+- **Decision:** `@payloadcms/db-postgres` + уже существующий Postgres пользователя с готовым pgvector. В dev — `push`, в prod — миграции. Нужен только `DATABASE_URL` (и доступ к БД из контейнера приложения).
+- **Consequence:** новый Postgres-сервис не поднимаем; появляется шаг `payload migrate:create` и `prodMigrations`.
+- **Next step:** Step 4 — файлы.
+
+### Step 4. Хранение файлов
+
+- **Hypothesis:** локальный `staticDir` в Docker-контейнере достаточен.
+- **Check:** Payload production deployment docs; standalone; Dokploy volumes.
+- **Finding:** файловая система контейнера эфемерна. Payload поддерживает `@payloadcms/storage-s3` и постоянные volume.
+- **Decision:** production — S3-совместимое хранилище (MinIO/R2/S3) через `@payloadcms/storage-s3`; local dev — `staticDir` на диске. Если S3 нет — named volume `media`/`documents`.
+- **Consequence:** нужны `S3_*` env; URL файлов будет отдавать S3/CDN, а не Next.
+- **Next step:** Step 5 — модель контента.
+
+### Step 5. Модель контента
+
+- **Hypothesis:** можно один в один перенести zod-схемы в Payload.
+- **Check:** `packages/schemas/src/article.ts`, `case.ts`, текущий markdown-рендер.
+- **Finding:** `content` — Markdown-строка, которую рендерит `react-markdown` + GFM. Переход на Lexical сломал бы текущий рендер и потребовал бы конвертер. `coverImage`/`previewImageSrc` — строки, а Payload upload отдаёт объект.
+- **Decision:**
+  - v1: `content` — `textarea` с Markdown (сохраняем рендер).
+  - `coverImage`/`previewImage` — upload relationship на `media`; SSR маппит в `.url`.
+  - `articles`: `slug` (unique), `title`, `description`, `subtitle`, `date`, `readTime`, `category`, `content`, `coverImage`, `linkedinHref`, `telegramHref`, `versions.drafts`.
+  - `cases`: `slug`, `title`, `role`, `description`, `fullTitle`, `subtitle`, `actions[]`, `meta` group, `problem`, `solution`, `results`, `logo`, `previewImage`, `previewCaption`.
+  - `media`: upload (`image/*`), `alt`, image sizes.
+  - `documents`: upload (`pdf`, `docx`, `txt`, `md`), `title`, `visibility`, `processingStatus`, `chunkCount`, `processingError`, `extractedText`.
+  - `users`: auth + `roles: admin | editor`.
+  - `rag-chunks`: скрытая коллекция или raw-таблица (см. Step 7).
+- **Consequence:** фронтовые пропсы не меняются, меняется только `server-api.ts`.
+- **Next step:** Step 6 — SSR.
+
+### Step 6. Переключение SSR на Local API
+
+- **Hypothesis:** оставить tRPC и научить Nest читать Payload.
+- **Check:** `apps/frontend/src/lib/server-api.ts`, `packages/api`, `apps/backend/src/db`.
+- **Finding:** Nest хранит `db.json`; дублирование Payload → Nest → tRPC добавит второй источник правды и лишний HTTP-хоп.
+- **Decision:** `server-api.ts` читает Payload через `getPayload({ config })` и `payload.find(...)`. Сигнатуры `getArticlesServer`, `getCasesServer`, `getArticleBySlugServer`, `getCaseBySlugServer` сохраняются. На время миграции — env-флаг `CONTENT_SOURCE=payload|trpc`.
+- **Consequence:** tRPC-контент становится мёртвым кодом после cutover; удаляем отдельным шагом.
+- **Next step:** Step 7 — RAG.
+
+### Step 7. RAG-пайплайн
+
+- **Hypothesis:** встроенного RAG в OSS Payload достаточно.
+- **Check:** Payload Enterprise AI docs, Jobs Queue docs, community `payloadcms-vectorize`.
+- **Finding:** auto-embedding — Enterprise. OSS даёт jobs, hooks и Postgres. Community-плагин `payloadcms-vectorize` — 0.x и тестировался на 3.69, рискован для 3.94.
+- **Decision:** свой минимальный пайплайн:
+  - `documents.afterChange` → `payload.jobs.queue({ task: 'rag-ingest', input: { sourceType: 'document', sourceId } })`.
+  - Job: скачать файл → извлечь текст (`unpdf` для PDF, `mammoth` для DOCX, raw для txt/md) → нормализовать → чанки 800–1200 символов с overlap 15% → embeddings батчами.
+  - Embeddings: OpenRouter `POST https://openrouter.ai/api/v1/embeddings`, модель `openai/text-embedding-3-small`, 1536 измерений (OpenRouter поддерживает embeddings; проверено по docs). Env: `OPENROUTER_API_KEY`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSIONS`. Чат — OpenRouter chat completions: прямой SSE-парсинг через `fetch` (без дополнительной AI SDK provider-зависимости), стрим отдаётся в `createUIMessageStream`.
+  - Хранение: raw-таблица `rag_chunks` (`embedding vector(1536)`, HNSW `vector_cosine_ops`), создаётся миграцией Payload. Не хранить вектор в `json`-поле Payload.
+  - Поиск: `POST /api/rag/search` → embed query → `ORDER BY embedding <=> $1 LIMIT k` + фильтр `visibility`.
+  - Статьи/кейсы: та же задача `rag-ingest` с `sourceType: 'article' | 'case'`; индексируются только `_status = published`.
+  - Jobs runner: `autoRun: [{ cron: '* * * * *', queue: 'rag' }]` в `payload.config.ts` (Docker — long-running Node, не serverless). Не использовать `payload jobs:run` в standalone-образе: CLI/tsx не попадают в output.
+- **Consequence:** нужны ключ embeddings и минимум одна миграция с raw SQL; PDF-парсинг ограничить 20–30 МБ.
+- **Next step:** Step 8 — вывод старого контура.
+
+### Step 8. Вывод NestJS/tRPC из контентного контура
+
+- **Hypothesis:** можно удалить всё сразу.
+- **Check:** `apps/backend/src/db`, `trpc`, `packages/api`, `packages/schemas`, `/api/chat` proxy.
+- **Finding:** Nest нужен только для мокового `/ai-chat`; контентные процедуры после Step 6 не используются.
+- **Decision:** поэтапно:
+  1. Оставить Nest и `db.json` как fallback, пока `CONTENT_SOURCE=trpc`.
+  2. После стабильного Payload — удалить `articles`/`cases` из `packages/api`, `DbModule`/`TrpcModule`, `db.json`.
+  3. Перенести чат/RAG в `/api/chat` (Next) и вывести Nest из эксплуатации.
+- **Consequence:** меньше сервисов, но необратимо; делать только после зелёного Payload-деплоя.
+- **Next step:** Step 9 — деплой и безопасность.
+
+### Step 9. Docker, Dokploy, безопасность
+
+- **Hypothesis:** текущий Dockerfile подойдёт без изменений.
+- **Check:** Dockerfile, `next.config.ts`, Payload deployment docs, `prodMigrations`.
+- **Finding:** нужны `withPayload`, `@payload-config`, `(payload)` route group, `prodMigrations`, S3 env, persistent media. CLI миграций в standalone нет.
+- **Decision:**
+  - `next.config.ts`: `export default withPayload(nextConfig)`; сохранить `output: "standalone"`.
+  - `payload.config.ts`: `admin.importMap.baseDir = path.resolve(dirname)` (где `dirname = apps/frontend/src`), `typescript.outputFile = src/payload-types.ts`, `serverURL` из env.
+  - `db: postgresAdapter({ pool, prodMigrations: migrations })` — миграции выполняются на старте контейнера.
+  - Docker: `node:24.22.3-alpine`, healthcheck без изменений; media/documents — volume или S3.
+  - `robots.ts`: `Disallow: /admin`, `Disallow: /api/`.
+  - `PAYLOAD_SECRET` ≥ 32 символов; доступ к `documents` — только admin; `media` — public read.
+- **Consequence:** деплой становится stateful (БД + storage); нужен backup Postgres.
+- **Next step:** реализация Phase 0.
+
+## Current Plan
+
+1. **Phase 0 — upgrade + Payload skeleton** (отдельный PR)
+   - Why now: без Next 16.4.5+ Payload не установится.
+   - Depends on: nothing.
+   - Artifact: `apps/frontend/package.json` (Next 16.4.6, React 19.3.1, payload 3.94.2, `@payloadcms/next`, `@payloadcms/db-postgres`, `graphql`, `@payloadcms/richtext-lexical`, `@payloadcms/storage-s3`), `src/payload.config.ts`, `src/collections/Users.ts`, `src/app/(payload)/**`, `next.config.ts`, `tsconfig.json`, `src/migrations/**`.
+   - Validation: `pnpm install`, `pnpm --filter frontend lint`, `pnpm --filter frontend build`, `/admin` создаёт первого пользователя.
+   - Stop condition: админка открывается, сайт не изменился, сборка Docker проходит.
+
+2. **Phase 1 — route groups + контент**
+   - Why now: нужен отдельный root layout для Payload.
+   - Depends on: Phase 0.
+   - Artifact: перенос сайта в `src/app/(site)/` (`layout.tsx`, `page.tsx`, `not-found.tsx`, `globals.css`, `(ai)`, `(articles)`, `(works)`, `chat`), коллекции `Articles`, `Cases`, `Media`, seed-скрипт из `apps/backend/data/db.json`, `server-api.ts` на Local API.
+   - Validation: все публичные страницы совпадают визуально; статьи/кейсы читаются из Postgres; `CONTENT_SOURCE=trpc` возвращает старое поведение.
+   - Stop condition: контент редактируется в `/admin`, SSR отдаёт изменения без рестарта.
+
+3. **Phase 2 — медиа и деплой**
+   - Why now: без постоянного storage загрузки теряются.
+   - Depends on: Phase 1.
+   - Artifact: `@payloadcms/storage-s3` конфиг, media volume fallback, Docker env, `prodMigrations`, Dokploy Postgres/volume.
+   - Validation: перезапуск контейнера не теряет файлы; миграции применяются на старте.
+   - Stop condition: production-like Docker-запуск с Postgres + S3/volume.
+
+4. **Phase 3 — документы и RAG ingestion**
+   - Why now: контент и storage уже стабильны.
+   - Depends on: Phase 2.
+   - Artifact: `Documents` collection, `rag-ingest` task, `rag_chunks` миграция, extraction (`unpdf`, `mammoth`), embeddings client, `autoRun`.
+   - Validation: PDF 10–20 МБ → `processingStatus=ready`, `chunkCount>0`, `rag_chunks` заполнена; повторная загрузка не плодит дубли.
+   - Stop condition: документ можно загрузить в админке и найти через SQL/поиск.
+
+5. **Phase 4 — RAG в чате**
+   - Why now: поисковый слой готов.
+   - Depends on: Phase 3.
+   - Artifact: `/api/rag/search`, обновлённый `/api/chat` на `streamText` + контекст, цитаты/attachments.
+   - Validation: вопрос по загруженному PDF даёт ответ с источником; без контекста — честный отказ.
+   - Stop condition: чат отвечает по документам и статьям.
+
+6. **Phase 5 — вывод Nest/tRPC**
+   - Why now: только после полного parity.
+   - Depends on: Phase 4.
+   - Artifact: удаление `apps/backend`, `packages/api`, `packages/schemas` (или оставить только общие не-контентные типы), обновление `AGENTS.md`, `ecosystem.config.cjs`, Docker.
+   - Validation: `pnpm pm2:build`, полный smoke.
+   - Stop condition: один сервис — `apps/frontend` + Postgres + storage.
+
+## Conflict Check
+
+- **Status:** есть 6 конфликтов, все разрешимы в Phase 0–2.
+- **1. Два root layout.** `src/app/layout.tsx` и `(payload)/layout.tsx` не могут быть одновременно корневыми для одних и тех же URL. Решение: перенести сайт в `(site)`.
+- **2. `/api` catch-all.** `(payload)/api/[...slug]` и существующие `api/chat`, `api/health`. Next выбирает статические сегменты раньше dynamic; проверить smoke-тестом. Если конфликт — вынести Payload API на `/cms-api` через `routes.api`.
+- **3. Standalone + CLI.** В `.next/standalone` нет `payload` CLI/`tsx`. Решение: `prodMigrations` для миграций и `autoRun` для jobs; не вызывать `payload migrate`/`payload jobs:run` в runtime-образе.
+- **4. Postgres push vs migrations.** В dev — `push`, в prod — только миграции. Не смешивать на одной БД.
+- **5. Двойной источник правды.** Пока `CONTENT_SOURCE` переключается, Payload и `db.json` расходятся. Решение: seed один раз, флаг на период cutover, затем удалить tRPC-контент.
+- **6. Upload URL vs Next Image.** `media.url` может быть S3/CDN. Проверить `next.config.ts:images.remotePatterns` и `remote-image`; при необходимости добавить hostname.
+
+## Decisions (подтверждено пользователем)
+
+1. **Postgres:** уже поднят в инфраструктуре пользователя, pgvector и всё необходимое есть. Пользователь передаст `DATABASE_URL`. Новый сервис не создаём.
+2. **Storage:** S3/MinIO/R2 через `@payloadcms/storage-s3`. Нужны endpoint/bucket/keys.
+3. **Embeddings/LLM:** OpenRouter для embeddings и чата. Embeddings: `openai/text-embedding-3-small`, 1536. Нужен `OPENROUTER_API_KEY` и выбранная chat-модель.
+4. **Scope:** статьи + кейсы + документы в первом релизе.
+5. **NestJS:** оставляем как fallback до parity, затем выводим.
+
+## Open Questions
+
+1. **Env:** `DATABASE_URL`, `OPENROUTER_API_KEY`, S3 endpoint/bucket/keys, предпочтительная chat-модель OpenRouter.
+2. **Доступ:** один admin или несколько редакторов с ролями?
+3. **Локальный Node:** на машине `v24.14.1`, Payload 3.94.2 требует `^24.22.3`. Нужно обновить локальный Node (nvm/fnm/asdf) или валидировать только в Docker.
+
+## Next Action
+
+Обновить локальный Node до `24.22.3+`, создать ветку `feat/payload-cms` (или worktree, чтобы не трогать текущие незакоммиченные изменения) и выполнить Phase 0: обновление Next/React + скелет Payload + `/admin` + Docker-сборка.
+
+## Implementation Status (2026-11-25)
+
+Реализовано в ветке `feat/payload-cms`:
+
+- Phase 0: Next `16.4.6`, React `19.3.1`, Payload `3.94.2`, `@payload-config`, `withPayload`, `type: module` (обход CLI/undici bug), Docker `node:24.22.3-alpine`.
+- Phase 1: route groups `(site)`/`(payload)`, коллекции `Users`, `Articles`, `Cases`, `Media`, `Documents`, seed из `apps/backend/data/db.json`, SSR через Payload Local API с `CONTENT_SOURCE=trpc` fallback.
+- Phase 2: `@payloadcms/storage-s3` (`alwaysInsertFields`, MinIO/R2/AWS), S3/локальные `media`/`documents`, `prodMigrations`.
+- Phase 3: `rag-ingest` job, PDF/DOCX/TXT/MD extraction, OpenRouter embeddings, raw `rag_chunks` + HNSW, `autoRun`.
+- Phase 4: `/api/rag/search`, `/api/chat` на OpenRouter chat completions + RAG-контекст, attachments для статей/кейсов.
+
+Проверено локально:
+
+- `payload generate:types`, `generate:importmap`, `migrate:create`, `migrate`, `seed`.
+- `tsc --noEmit`, `eslint` (0 errors), `next build --webpack` без `DATABASE_URL`/`PAYLOAD_SECRET`.
+- Standalone-сервер: `/`, `/articles`, `/cases/[slug]`, `/admin` (login + dashboard), `/api/health`.
+- RAG pipeline с локальным mock OpenRouter: документ → `processingStatus=ready`, `chunkCount>0`, `rag_chunks` заполнена, `/api/rag/search` и `/api/chat` отвечают.
+- Честный отказ без ключа: `/api/chat` → `OPENROUTER_API_KEY is not configured`, `/api/rag/search` → 503.
+
+Осталось для production:
+
+- Передать `DATABASE_URL`, `PAYLOAD_SECRET`, S3 credentials, `OPENROUTER_API_KEY`, выбрать `OPENROUTER_CHAT_MODEL`.
+- Docker-образ собран и smoke-tested локально (`node:24.22.3-alpine`, ~423 MB, `/admin` + login + 404 + media upload); повторить сборку на целевом хосте (webpack ~1–2 ГБ RAM).
+- Создать первого admin в production (first-user flow или `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD`).
+- Проверить загрузку в реальный S3/MinIO/R2 (ACL/prefix/signed URLs) и RAG на реальном `OPENROUTER_API_KEY`/модели.
+- Настроить backup Postgres; не запускать несколько реплик одновременно на первом старте (миграции).
+
+## Runbook
+
+```bash
+# 1. Локальная БД с pgvector
+docker run -d --name payload-pg -p 5433:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=payload_cms \
+  pgvector/pgvector:pg17
+
+# 2. Env (apps/frontend/.env)
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/payload_cms
+PAYLOAD_SECRET=<openssl rand -hex 32>
+OPENROUTER_API_KEY=...
+OPENROUTER_CHAT_MODEL=openai/gpt-4o-mini
+
+# 3. Миграции + seed + запуск
+pnpm migrate
+pnpm seed
+pnpm dev:frontend
+# /admin — first-user flow
+```
+
+При изменении коллекций:
+
+```bash
+pnpm migrate:create   # сгенерировать миграцию
+pnpm migrate          # применить локально
+pnpm generate:types
+```
+
+`rag_chunks.embedding` зафиксирован на `vector(1536)`. При смене модели/размерности нужно изменить `EMBEDDINGS_DIMENSIONS`, миграцию колонки и переиндексировать документы.
