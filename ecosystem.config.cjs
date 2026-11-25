@@ -18,8 +18,8 @@ module.exports = {
       },
     },
     {
-      // Next.js SSR + Payload (next start, порт 3000). PAYLOAD_SECRET/DATABASE_URL
-      // and S3/OpenRouter env must be present in the PM2 process environment.
+      // Next.js SSR + Payload (next start, порт 3000). PAYLOAD_SECRET/DATABASE_URL,
+      // S3/OpenRouter and TELEGRAM_* env must be present in the PM2 process environment.
       name: "frontend",
       cwd: "apps/frontend",
       script: "node_modules/next/dist/bin/next",

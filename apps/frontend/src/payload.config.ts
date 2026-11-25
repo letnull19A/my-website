@@ -9,7 +9,9 @@ import sharp from 'sharp';
 import { Articles } from '@/collections/Articles';
 import { Cases } from '@/collections/Cases';
 import { Documents } from '@/collections/Documents';
+import { LoginCodes } from '@/collections/LoginCodes';
 import { Media } from '@/collections/Media';
+import { TelegramSessions } from '@/collections/TelegramSessions';
 import { Users } from '@/collections/Users';
 import { ragIngestTask } from '@/jobs/rag-ingest';
 import { migrations } from '@/migrations';
@@ -42,11 +44,22 @@ export default buildConfig({
     importMap: {
       baseDir: path.resolve(dirname),
     },
+    components: {
+      beforeLogin: ['/components/admin/telegram-login#TelegramLogin'],
+    },
     meta: {
       titleSuffix: ' — Letnull19A CMS',
     },
   },
-  collections: [Users, Articles, Cases, Media, Documents],
+  collections: [
+    Users,
+    Articles,
+    Cases,
+    Media,
+    Documents,
+    LoginCodes,
+    TelegramSessions,
+  ],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: {

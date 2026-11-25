@@ -1,6 +1,7 @@
 import * as migration_20261125_181945 from './20261125_181945';
 import * as migration_20261125_182000_rag_chunks from './20261125_182000_rag_chunks';
 import * as migration_20261125_183444 from './20261125_183444';
+import * as migration_20261125_193043 from './20261125_193043';
 
 export const migrations = [
   {
@@ -16,6 +17,11 @@ export const migrations = [
   {
     up: migration_20261125_183444.up,
     down: migration_20261125_183444.down,
-    name: '20261125_183444'
+    name: '20261125_183444',
+  },
+  {
+    up: migration_20261125_193043.up,
+    down: migration_20261125_193043.down,
+    name: '20261125_193043'
   },
 ];

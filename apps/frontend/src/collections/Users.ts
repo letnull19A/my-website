@@ -1,33 +1,47 @@
 import type { CollectionConfig } from 'payload';
 
+import { clearTelegramSession } from '@/lib/auth/telegram/sessions';
+import { telegramSessionStrategy } from '@/lib/auth/telegram/strategy';
+import { getTelegramPolicy, INDEFINITE_LOCK_MS } from '@/lib/auth/telegram/config';
 import { isAdmin } from '@/lib/payload/access';
 
+const telegramPolicy = getTelegramPolicy();
+
 /**
- * CMS users. Payload handles email/password auth, sessions and the admin UI.
+ * CMS users.
  *
- * Roles are intentionally simple:
- * - `admin`  — can manage users, content and documents;
- * - `editor` — can manage content and documents.
+ * Login is passwordless: the owner receives a six-digit code in Telegram and
+ * exchanges it for an HttpOnly session cookie. Payload's local email/password
+ * strategy is disabled, and the built-in lock fields (`loginAttempts`,
+ * `lockUntil`) are driven by the Telegram OTP flow.
  */
 export const Users: CollectionConfig = {
   slug: 'users',
-  auth: true,
+  auth: {
+    // Keep the auth fields in the schema, but disable password login entirely.
+    disableLocalStrategy: {
+      enableFields: true,
+      optionalPassword: true,
+    },
+    maxLoginAttempts: telegramPolicy.maxAttempts,
+    // Every lock is indefinite; only the Telegram `/unblock` command clears it.
+    lockTime: INDEFINITE_LOCK_MS,
+    strategies: [
+      {
+        name: 'telegram-session',
+        authenticate: telegramSessionStrategy,
+      },
+    ],
+  },
   admin: {
     useAsTitle: 'email',
-    defaultColumns: ['email', 'name', 'roles'],
+    defaultColumns: ['email', 'name', 'roles', 'lastLoginAt'],
   },
   access: {
     read: ({ req: { user } }) => Boolean(user),
-    create: async ({ req }) => {
-      // Payload's first-user flow creates the first admin. After that only
-      // existing admins may create users, so public registration stays closed.
-      const { totalDocs } = await req.payload.count({
-        collection: 'users',
-        overrideAccess: true,
-      });
-
-      return totalDocs === 0 || isAdmin(req.user);
-    },
+    // First-user creation is intentionally seed-only; there is no public
+    // registration and the local password strategy is disabled.
+    create: ({ req: { user } }) => isAdmin(user),
     update: ({ id, req: { user } }) =>
       isAdmin(user) ||
       Boolean(user && typeof user === 'object' && 'id' in user && String(user.id) === String(id)),
@@ -36,8 +50,8 @@ export const Users: CollectionConfig = {
   hooks: {
     beforeChange: [
       async ({ data, operation, req }) => {
-        // First-user registration sends only email/password; force the admin
-        // role so the owner can actually manage users and content.
+        // The seed script creates the first owner with overrideAccess. Force
+        // the admin role so the account can actually manage users and content.
         if (operation === 'create') {
           const { totalDocs } = await req.payload.count({
             collection: 'users',
@@ -50,6 +64,11 @@ export const Users: CollectionConfig = {
         }
 
         return data;
+      },
+    ],
+    afterLogout: [
+      async ({ req }) => {
+        await clearTelegramSession(req);
       },
     ],
   },
@@ -70,9 +89,23 @@ export const Users: CollectionConfig = {
         { label: 'Editor', value: 'editor' },
       ],
       access: {
-        // Collection-level access already restricts creation to admins (or
-        // the first user), so only role changes need an extra guard.
         update: ({ req: { user } }) => isAdmin(user),
+      },
+    },
+    {
+      name: 'telegramChatId',
+      type: 'text',
+      admin: {
+        description:
+          'Chat ID for login codes. Leave empty to use TELEGRAM_ADMIN_CHAT_ID. Use @username for channels.',
+      },
+    },
+    {
+      name: 'lastLoginAt',
+      type: 'date',
+      admin: {
+        readOnly: true,
+        position: 'sidebar',
       },
     },
   ],

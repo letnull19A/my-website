@@ -39,8 +39,11 @@ export function rateLimit(
   return { ok: true };
 }
 
-export function requestKey(req: Request, scope: string): string {
+export function getClientIp(req: Request): string {
   const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  const ip = forwarded || req.headers.get('x-real-ip') || 'unknown';
-  return `${scope}:${ip}`;
+  return forwarded || req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+export function requestKey(req: Request, scope: string): string {
+  return `${scope}:${getClientIp(req)}`;
 }

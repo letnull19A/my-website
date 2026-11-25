@@ -19,7 +19,8 @@
     "generate:types": "payload generate:types",
     "migrate": "payload migrate",
     "migrate:create": "payload migrate:create",
-    "seed": "payload run src/scripts/seed.ts"
+    "seed": "payload run src/scripts/seed.ts",
+    "telegram:set-webhook": "payload run src/scripts/set-telegram-webhook.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.100",

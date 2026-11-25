@@ -72,11 +72,11 @@ async function seedAdmin(payload: Awaited<ReturnType<typeof getPayload>>): Promi
   }
 
   const email = (process.env.SEED_ADMIN_EMAIL ?? '').trim();
-  const password = (process.env.SEED_ADMIN_PASSWORD ?? '').trim();
+  const telegramChatId = (process.env.TELEGRAM_ADMIN_CHAT_ID ?? '').trim();
 
-  if (!email || !password) {
+  if (!email) {
     console.log(
-      '[seed] set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD to create the first admin, or use the first-user flow in /admin',
+      '[seed] set SEED_ADMIN_EMAIL to create the first admin (passwordless Telegram login)',
     );
     return;
   }
@@ -85,9 +85,9 @@ async function seedAdmin(payload: Awaited<ReturnType<typeof getPayload>>): Promi
     collection: 'users',
     data: {
       email,
-      password,
       name: 'Admin',
       roles: ['admin'],
+      telegramChatId: telegramChatId || null,
     },
     overrideAccess: true,
   });

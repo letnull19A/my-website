@@ -30,6 +30,7 @@ tanstackIntent:
 - **Deployment**: SSR (`output: "standalone"` в `next.config.ts`), Docker-образ Node-сервера из `apps/frontend/.next/standalone` (CMD `node apps/frontend/server.js`) через Dokploy. `.github/workflows` удалён. Build-args: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL` (инлайнятся в клиентский бандл при сборке); runtime: `SITE_URL` (`src/lib/site.ts`), `API_URL` (legacy tRPC), `PAYLOAD_SECRET`, `DATABASE_URL`, S3/OpenRouter env. Payload-миграции применяются на старте (`prodMigrations`), CLI в standalone нет.
 - **Payload**: `src/payload.config.ts`, admin `/admin`, REST `/api/*`, GraphQL `/api/graphql`. Коллекции — `src/collections/`; типы — `src/payload-types.ts` (генерировать, не править вручную); миграции — `src/migrations/`. Админка dark-only (`admin.theme: 'dark'`).
 - **`"type": "module"` в `apps/frontend/package.json` обязателен**: без него Payload CLI (`payload generate:types`, `migrate`) падает на двойной загрузке `undici`/`CacheStorage` в CommonJS-проекте (payload#19475). Не удалять.
+- **Auth**: `/admin` — passwordless Telegram OTP. Payload local strategy выключена (`disableLocalStrategy: { enableFields, optionalPassword }`), кастомная strategy `telegram-session` читает HttpOnly cookie и серверную сессию из `telegram-sessions`. 5 неверных кодов → бессрочный `lockUntil`; разблокировка только `/unblock` через Telegram webhook. Код: `src/lib/auth/telegram/`, UI: `src/components/admin/telegram-login.tsx`, стили: `src/app/(payload)/custom.scss`.
 - **Tailwind v4**: Uses `@tailwindcss/postcss` plugin. There is no `tailwind.config.js` — config lives in CSS via `@theme` directives and in `components.json`.
 - **shadcn/ui**: Config at `apps/frontend/components.json`. Style: `base-nova`, RSC + TSX, icons from `lucide`. Add components with `pnpm --filter frontend dlx shadcn@latest add <component>` или `npx shadcn@latest add <component>` внутри `apps/frontend`.
 - **Path aliases**: `@/*` → `apps/frontend/src/*` (set in `apps/frontend/tsconfig.json` + `apps/frontend/components.json`); `@payload-config` → `src/payload.config.ts`.
@@ -67,6 +68,7 @@ pnpm migrate:create      # сгенерировать миграцию посл�
 pnpm generate:types      # src/payload-types.ts
 pnpm generate:importmap  # src/app/(payload)/admin/importMap.js
 pnpm seed                # apps/backend/data/db.json → Payload
+pnpm telegram:set-webhook # Telegram webhook для /unblock (нужен HTTPS SITE_URL)
 
 # Из корня (рекомендуется):
 pnpm dev:frontend
@@ -90,5 +92,6 @@ pnpm migrate
 - tRPC-клиент: `src/lib/trpc/client.ts` (`httpBatchLink` → `/trpc`, superjson, `createTRPCOptionsProxy` → `trpc`), `src/lib/trpc/provider.tsx` (QueryClient) — для клиентских компонентов.
 - SSR-данные: при ошибке Payload — «данные недоступны», подмены моками нет. `src/config/` — только `social.ts` (соц-ссылки).
 - **RAG**: `src/lib/rag/` — `chunk.ts`, `embed.ts` (OpenRouter embeddings), `extract.ts` (`unpdf`/`mammoth`), `store.ts` (raw `rag_chunks` + pgvector), `search.ts`. Ingestion job — `src/jobs/rag-ingest.ts` (`autoRun` каждую минуту, очередь `rag`). API: `POST /api/rag/search`, `POST /api/chat` (OpenRouter chat + RAG-контекст, UI-message stream).
+- **Telegram auth API**: `GET /api/auth/telegram/status`, `POST /api/auth/telegram/request`, `POST /api/auth/telegram/verify`, `POST /api/telegram/webhook` (secret header). Не добавлять HTTP-эндпоинт разблокировки: только Telegram `/unblock`.
 - `Case.actions[].emphasis: 'primary' | 'secondary'` — семантика из контракта; маппинг в варианты кнопок — в `case-card.tsx` (`resolveVariant`), UI-варианты в контракт не приходят.
 - Build-args запекаются в клиентский бандл при сборке: `NEXT_PUBLIC_SITE_URL` (`src/lib/site.ts`), `NEXT_PUBLIC_API_URL` (`src/lib/trpc/client.ts`); runtime-переменные `SITE_URL` / `API_URL` перекрывают их на сервере.

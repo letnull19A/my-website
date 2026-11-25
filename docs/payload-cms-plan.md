@@ -249,6 +249,7 @@
 - Phase 2: `@payloadcms/storage-s3` (`alwaysInsertFields`, MinIO/R2/AWS), S3/локальные `media`/`documents`, `prodMigrations`.
 - Phase 3: `rag-ingest` job, PDF/DOCX/TXT/MD extraction, OpenRouter embeddings, raw `rag_chunks` + HNSW, `autoRun`.
 - Phase 4: `/api/rag/search`, `/api/chat` на OpenRouter chat completions + RAG-контекст, attachments для статей/кейсов.
+- Auth layer: passwordless Telegram OTP для `/admin`, 6-значный код, rate-limit, 5 попыток → бессрочная блокировка, `/unblock` через Telegram webhook, серверные сессии в `telegram-sessions`, кастомная auth strategy Payload.
 
 Проверено локально:
 
@@ -257,12 +258,14 @@
 - Standalone-сервер: `/`, `/articles`, `/cases/[slug]`, `/admin` (login + dashboard), `/api/health`.
 - RAG pipeline с локальным mock OpenRouter: документ → `processingStatus=ready`, `chunkCount>0`, `rag_chunks` заполнена, `/api/rag/search` и `/api/chat` отвечают.
 - Честный отказ без ключа: `/api/chat` → `OPENROUTER_API_KEY is not configured`, `/api/rag/search` → 503.
+- Telegram login с локальным mock Telegram API: отправка кода, вход, `/api/users/me`, logout, 5 неверных кодов → lock, `/unblock` → разблокировка, rate-limit 429.
 
 Осталось для production:
 
 - Передать `DATABASE_URL`, `PAYLOAD_SECRET`, S3 credentials, `OPENROUTER_API_KEY`, выбрать `OPENROUTER_CHAT_MODEL`.
+- Настроить Telegram-бота: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_ADMIN_EMAIL`, `TELEGRAM_WEBHOOK_SECRET`; выполнить `pnpm telegram:set-webhook`.
 - Docker-образ собран и smoke-tested локально (`node:24.22.3-alpine`, ~423 MB, `/admin` + login + 404 + media upload); повторить сборку на целевом хосте (webpack ~1–2 ГБ RAM).
-- Создать первого admin в production (first-user flow или `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD`).
+- Создать первого admin в production через `SEED_ADMIN_EMAIL` (пароль не создаётся; вход только по коду из Telegram).
 - Проверить загрузку в реальный S3/MinIO/R2 (ACL/prefix/signed URLs) и RAG на реальном `OPENROUTER_API_KEY`/модели.
 - Настроить backup Postgres; не запускать несколько реплик одновременно на первом старте (миграции).
 
@@ -279,12 +282,19 @@ DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/payload_cms
 PAYLOAD_SECRET=<openssl rand -hex 32>
 OPENROUTER_API_KEY=...
 OPENROUTER_CHAT_MODEL=openai/gpt-4o-mini
+TELEGRAM_BOT_TOKEN=<from @BotFather>
+TELEGRAM_BOT_USERNAME=<bot username without @>
+TELEGRAM_ADMIN_CHAT_ID=<your chat id>
+TELEGRAM_ADMIN_EMAIL=admin@example.com
+TELEGRAM_WEBHOOK_SECRET=<openssl rand -hex 32>
 
 # 3. Миграции + seed + запуск
 pnpm migrate
-pnpm seed
+SEED_ADMIN_EMAIL=admin@example.com pnpm seed
+pnpm telegram:set-webhook   # production HTTPS URL required
 pnpm dev:frontend
-# /admin — first-user flow
+# /admin — получить код в Telegram, ввести 6 цифр
+# при блокировке — отправить /unblock боту
 ```
 
 При изменении коллекций:
@@ -296,3 +306,23 @@ pnpm generate:types
 ```
 
 `rag_chunks.embedding` зафиксирован на `vector(1536)`. При смене модели/размерности нужно изменить `EMBEDDINGS_DIMENSIONS`, миграцию колонки и переиндексировать документы.
+
+### Telegram bot setup
+
+1. Create a bot via **@BotFather** and copy the token into `TELEGRAM_BOT_TOKEN`.
+2. Send `/start` to the bot, then read your chat id:
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` → `message.chat.id`.
+   Put it in `TELEGRAM_ADMIN_CHAT_ID` (or in the admin user's `telegramChatId` field).
+3. Set `TELEGRAM_ADMIN_EMAIL` to the owner account email (fallback: first admin).
+4. Set `TELEGRAM_ADMIN_CHAT_ID` and `TELEGRAM_WEBHOOK_SECRET`.
+5. In production (HTTPS), run `pnpm telegram:set-webhook` once.
+6. Set `TELEGRAM_BOT_USERNAME` to show the bot link and `/unblock` hint on the login page.
+
+Login policy defaults:
+
+- Code TTL: 5 minutes.
+- Resend cooldown: 60 seconds.
+- Max codes per hour: 10.
+- Max failed attempts: 5.
+- After 5 failures the account is locked **indefinitely**; only `/unblock` from the configured Telegram chat clears it.
+- Sessions: HttpOnly cookie + HMAC-hashed token in `telegram-sessions`, TTL 7 days.
