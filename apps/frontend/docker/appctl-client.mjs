@@ -9,6 +9,10 @@ Auth:
   auth:reset-limits [--force] Reset login attempts/lock, codes, sessions and in-memory limits
   auth:clear-codes            Invalidate pending login codes
 
+Admin:
+  admin:create [--email <email>] [--chat-id <id>] [--name <name>]
+                              Create the first admin; only when no users exist
+
 Sessions:
   sessions:list               List active sessions
   sessions:revoke --all       Revoke every session for the owner

@@ -30,6 +30,10 @@ Auth:
   auth:reset-limits [--force] Reset login attempts/lock, codes, sessions and in-memory limits
   auth:clear-codes            Invalidate pending login codes
 
+Admin:
+  admin:create [--email <email>] [--chat-id <id>] [--name <name>]
+                              Create the first admin; only when no users exist
+
 Sessions:
   sessions:list               List active sessions
   sessions:revoke --all       Revoke every session for the owner
@@ -240,6 +244,47 @@ async function sessionsRevoke(payload: Payload, args: string[]): Promise<string>
   return `Session ${id} revoked.`;
 }
 
+async function adminCreate(payload: Payload, args: string[]): Promise<string> {
+  const { totalDocs } = await payload.count({
+    collection: 'users',
+    overrideAccess: true,
+  });
+
+  if (totalDocs > 0) {
+    throw new AdminCliError(
+      `Users already exist (${totalDocs}). Create additional admins in /admin, or point TELEGRAM_ADMIN_EMAIL at an existing admin.`,
+    );
+  }
+
+  const email = (flagValue(args, '--email') ?? process.env.TELEGRAM_ADMIN_EMAIL ?? '').trim();
+  if (!email) {
+    throw new AdminCliError(
+      'Use admin:create --email <email> (or set TELEGRAM_ADMIN_EMAIL) to create the first admin.',
+    );
+  }
+
+  const chatId = (flagValue(args, '--chat-id') ?? process.env.TELEGRAM_ADMIN_CHAT_ID ?? '').trim();
+  const name = (flagValue(args, '--name') ?? 'Admin').trim() || 'Admin';
+
+  const created = await payload.create({
+    collection: 'users',
+    data: {
+      email,
+      name,
+      roles: ['admin'],
+      telegramChatId: chatId || null,
+    },
+    overrideAccess: true,
+  });
+
+  return [
+    `Created admin: ${created.email} (id=${created.id})`,
+    `Telegram chat: ${
+      chatId || 'NOT CONFIGURED (set TELEGRAM_ADMIN_CHAT_ID or the user telegramChatId field)'
+    }`,
+  ].join('\n');
+}
+
 async function telegramSetWebhook(): Promise<string> {
   let result: Awaited<ReturnType<typeof setTelegramWebhook>>;
   try {
@@ -271,6 +316,8 @@ export async function runAdminCommand(
       return authResetLimits(payload, args);
     case 'auth:clear-codes':
       return authClearCodes(payload);
+    case 'admin:create':
+      return adminCreate(payload, args);
     case 'sessions:list':
       return sessionsList(payload);
     case 'sessions:revoke':
