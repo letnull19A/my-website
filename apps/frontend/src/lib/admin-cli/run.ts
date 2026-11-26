@@ -15,6 +15,9 @@ import { isUserLocked, resetLoginLock } from '@/lib/auth/telegram/lock';
 import { deleteUserSessions } from '@/lib/auth/telegram/sessions';
 import { setTelegramWebhook } from '@/lib/auth/telegram/setup';
 import { ARTICLE_QUEUE } from '@/jobs/article-generate';
+import { TOPIC_RADAR_QUEUE, getTopicRadarCron } from '@/jobs/topic-radar';
+import { getRadarModel } from '@/lib/radar/score';
+import { isSearchConsoleConfigured } from '@/lib/radar/search-console';
 import { migrations } from '@/migrations';
 import { resetRateLimits } from '@/lib/rate-limit';
 
@@ -39,6 +42,10 @@ Articles:
   articles:status             Show the AI article topic queue
   articles:generate [--topic <id>]
                               Queue the next AI article generation
+
+Radar:
+  radar:status                Show topic radar config and recent discoveries
+  radar:run                   Queue a topic radar scan now
 
 Sessions:
   sessions:list               List active sessions
@@ -312,9 +319,9 @@ async function articlesStatus(payload: Payload): Promise<string> {
       return [
         `id=${topic.id} status=${topic.status} publish=${topic.publish ? 'yes' : 'no'}`,
         `  title=${topic.title}`,
-        `  runAt=${formatDate(topic.runAt)} attempts=${topic.attempts ?? 0} article=${
-          articleId ?? '-'
-        }`,
+        `  source=${topic.source ?? 'manual'} score=${topic.score ?? '-'} runAt=${formatDate(
+          topic.runAt,
+        )} attempts=${topic.attempts ?? 0} article=${articleId ?? '-'}`,
         topic.lastError ? `  error=${topic.lastError.slice(0, 300)}` : '',
       ]
         .filter(Boolean)
@@ -362,6 +369,67 @@ async function articlesGenerate(payload: Payload, args: string[]): Promise<strin
   ].join('\n');
 }
 
+async function radarStatus(payload: Payload): Promise<string> {
+  const { docs } = await payload.find({
+    collection: 'article-topics',
+    sort: '-createdAt',
+    limit: 50,
+    depth: 0,
+    overrideAccess: true,
+  });
+
+  const radarTopics = (docs as ArticleTopic[]).filter(
+    (topic) => (topic.source ?? 'manual') !== 'manual',
+  );
+  const onOff = (name: string) => (process.env[name] === 'false' ? 'off' : 'on');
+
+  const lines = [
+    `Search Console:   ${isSearchConsoleConfigured() ? 'configured' : 'NOT configured'}`,
+    `Hacker News:      ${onOff('ARTICLE_RADAR_HN_ENABLED')}`,
+    `Reddit:           ${onOff('ARTICLE_RADAR_REDDIT_ENABLED')}`,
+    `GitHub:           ${onOff('ARTICLE_RADAR_GITHUB_ENABLED')}`,
+    `Schedule:         ${
+      process.env.ARTICLE_RADAR_ENABLED === 'true'
+        ? `on (${getTopicRadarCron()})`
+        : 'off'
+    }`,
+    `Auto-queue:       ${process.env.ARTICLE_RADAR_AUTO_QUEUE === 'true' ? 'on' : 'off'}`,
+    `Min score:        ${process.env.ARTICLE_RADAR_MIN_SCORE ?? '75'}`,
+    `Max topics/run:   ${process.env.ARTICLE_RADAR_MAX_TOPICS ?? '1'}`,
+    `Model:            ${getRadarModel()}`,
+  ];
+
+  if (radarTopics.length === 0) {
+    lines.push('', 'No radar topics yet.');
+    return lines.join('\n');
+  }
+
+  lines.push('', 'Recent radar topics:');
+  for (const topic of radarTopics.slice(0, 10)) {
+    lines.push(
+      `id=${topic.id} score=${topic.score ?? '-'} status=${topic.status} source=${
+        topic.source
+      } title=${topic.title}`,
+    );
+  }
+
+  return lines.join('\n');
+}
+
+async function radarRun(payload: Payload): Promise<string> {
+  const job = await payload.jobs.queue({
+    task: 'topic-radar',
+    input: {},
+    queue: TOPIC_RADAR_QUEUE,
+    overrideAccess: true,
+  });
+
+  return [
+    `Queued topic radar job ${job.id}.`,
+    'The radar queue is drained by autoRun within a minute; check radar:status.',
+  ].join('\n');
+}
+
 async function telegramSetWebhook(): Promise<string> {
   let result: Awaited<ReturnType<typeof setTelegramWebhook>>;
   try {
@@ -399,6 +467,10 @@ export async function runAdminCommand(
       return articlesStatus(payload);
     case 'articles:generate':
       return articlesGenerate(payload, args);
+    case 'radar:status':
+      return radarStatus(payload);
+    case 'radar:run':
+      return radarRun(payload);
     case 'sessions:list':
       return sessionsList(payload);
     case 'sessions:revoke':

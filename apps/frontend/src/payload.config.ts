@@ -16,6 +16,7 @@ import { TelegramSessions } from '@/collections/TelegramSessions';
 import { Users } from '@/collections/Users';
 import { ragIngestTask } from '@/jobs/rag-ingest';
 import { ARTICLE_QUEUE, articleGenerateTask } from '@/jobs/article-generate';
+import { TOPIC_RADAR_QUEUE, getTopicRadarCron, topicRadarTask } from '@/jobs/topic-radar';
 import { getArticleAutomationCron } from '@/lib/articles/generate';
 import { migrations } from '@/migrations';
 
@@ -40,6 +41,7 @@ const s3Acl =
 const s3SignedDownloads = process.env.S3_SIGNED_DOWNLOADS === 'true' || s3Acl === 'private';
 
 const articleAutomationEnabled = process.env.ARTICLE_AUTOMATION_ENABLED === 'true';
+const articleRadarEnabled = process.env.ARTICLE_RADAR_ENABLED === 'true';
 
 export default buildConfig({
   serverURL,
@@ -127,10 +129,16 @@ export default buildConfig({
           ? [{ cron: getArticleAutomationCron(), queue: ARTICLE_QUEUE }]
           : [],
       },
+      {
+        ...topicRadarTask,
+        schedule: articleRadarEnabled
+          ? [{ cron: getTopicRadarCron(), queue: TOPIC_RADAR_QUEUE }]
+          : [],
+      },
     ],
     deleteJobOnComplete: true,
-    // The article queue is always drained so `appctl articles:generate` can
-    // run a manual job even when the scheduled writer is disabled.
+    // The article and radar queues are always drained so manual appctl runs
+    // work even when the scheduled automation is disabled.
     autoRun: [
       {
         cron: '* * * * *',
@@ -139,6 +147,10 @@ export default buildConfig({
       {
         cron: '* * * * *',
         queue: ARTICLE_QUEUE,
+      },
+      {
+        cron: '* * * * *',
+        queue: TOPIC_RADAR_QUEUE,
       },
     ],
   },

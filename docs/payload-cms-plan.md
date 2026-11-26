@@ -326,6 +326,36 @@ docker exec <container> appctl articles:generate
 docker exec <container> appctl articles:generate --topic <id>
 ```
 
+### Topic radar
+
+- Источники: Google Search Console (нужен service account), Hacker News front page, Reddit top weekly (`r/programming`, `r/webdev`, `r/node`, `r/PostgreSQL`, `r/devops`, `r/ExperiencedDevs`), GitHub repos created за 14 дней.
+- Pipeline: сигналы → дедупликация → LLM-скоринг → `article-topics` → writer.
+- Модель не придумывает источники: каждый кандидат обязан ссылаться на `signalId` из входного набора; неизвестные id отбрасываются.
+- У темы сохраняются `source`, `sourceUrl`, `score`, `rationale`, `signal` — видно, откуда она взялась.
+- `ARTICLE_RADAR_AUTO_QUEUE=true` — полностью автоматически: тема сразу `queued`, writer публикует.
+- `ARTICLE_RADAR_AUTO_QUEUE=false` — тема создаётся как `proposed`; редактор меняет статус на `queued`.
+- Расписание: `ARTICLE_RADAR_CRON`, по умолчанию `0 9 * * 0` (воскресенье 09:00 UTC), writer — понедельник 09:00.
+- Порог и лимит: `ARTICLE_RADAR_MIN_SCORE` (75), `ARTICLE_RADAR_MAX_TOPICS` (1).
+
+```bash
+docker exec <container> appctl radar:status
+docker exec <container> appctl radar:run
+```
+
+Search Console setup:
+
+1. Google Cloud Console → новый проект → включить **Google Search Console API**.
+2. IAM → Service Accounts → создать service account → JSON key.
+3. Search Console → Settings → Users and permissions → добавить email service account с доступом **Full** или **Restricted**.
+4. Env:
+   ```env
+   GSC_SITE_URL=sc-domain:letnull19a.com
+   GOOGLE_SERVICE_ACCOUNT_EMAIL=...@....iam.gserviceaccount.com
+   GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+   ```
+   Для URL-prefix property используйте `GSC_SITE_URL=https://letnull19a.com/`.
+5. Без этих переменных radar просто пропускает GSC и работает на внешних трендах.
+
 ### Telegram bot setup
 
 1. Create a bot via **@BotFather** and copy the token into `TELEGRAM_BOT_TOKEN`.

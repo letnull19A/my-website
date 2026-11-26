@@ -43,12 +43,78 @@ export const ArticleTopics: CollectionConfig = {
       },
     },
     {
+      name: 'signal',
+      type: 'textarea',
+      admin: {
+        rows: 3,
+        readOnly: true,
+        description: 'Raw source metrics/summary used by the topic radar.',
+      },
+    },
+    {
+      name: 'rationale',
+      type: 'textarea',
+      admin: {
+        rows: 3,
+        readOnly: true,
+        description: 'Why the radar selected this topic.',
+      },
+    },
+    {
       name: 'category',
       type: 'text',
       defaultValue: 'ENGINEERING',
       admin: {
         position: 'sidebar',
         description: 'Пример: BACKEND // ARCHITECTURE',
+      },
+    },
+    {
+      name: 'source',
+      type: 'select',
+      defaultValue: 'manual',
+      index: true,
+      options: [
+        { label: 'Manual', value: 'manual' },
+        { label: 'Search Console', value: 'search-console' },
+        { label: 'Hacker News', value: 'hacker-news' },
+        { label: 'Reddit', value: 'reddit' },
+        { label: 'GitHub', value: 'github' },
+        { label: 'RSS', value: 'rss' },
+      ],
+      admin: {
+        position: 'sidebar',
+        description: 'Кто предложил тему: редактор или topic radar.',
+      },
+    },
+    {
+      name: 'sourceUrl',
+      type: 'text',
+      admin: {
+        position: 'sidebar',
+        description: 'Ссылка на сигнал: страница GSC, пост HN/Reddit, репозиторий.',
+      },
+    },
+    {
+      name: 'score',
+      type: 'number',
+      min: 0,
+      max: 100,
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        description: 'Оценка релевантности от topic radar (0–100).',
+      },
+    },
+    {
+      name: 'discoveredAt',
+      type: 'date',
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        date: {
+          pickerAppearance: 'dayAndTime',
+        },
       },
     },
     {
@@ -81,11 +147,13 @@ export const ArticleTopics: CollectionConfig = {
       required: true,
       index: true,
       options: [
+        { label: 'Proposed', value: 'proposed' },
         { label: 'Queued', value: 'queued' },
         { label: 'Processing', value: 'processing' },
         { label: 'Done', value: 'done' },
         { label: 'Failed', value: 'failed' },
         { label: 'Skipped', value: 'skipped' },
+        { label: 'Rejected', value: 'rejected' },
       ],
       admin: {
         position: 'sidebar',

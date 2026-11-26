@@ -3,6 +3,7 @@ import * as migration_20261125_182000_rag_chunks from './20261125_182000_rag_chu
 import * as migration_20261125_183444 from './20261125_183444';
 import * as migration_20261125_193043 from './20261125_193043';
 import * as migration_20261126_170744_article_topics from './20261126_170744_article_topics';
+import * as migration_20261126_172136_topic_radar_fields from './20261126_172136_topic_radar_fields';
 
 export const migrations = [
   {
@@ -28,6 +29,11 @@ export const migrations = [
   {
     up: migration_20261126_170744_article_topics.up,
     down: migration_20261126_170744_article_topics.down,
-    name: '20261126_170744_article_topics'
+    name: '20261126_170744_article_topics',
+  },
+  {
+    up: migration_20261126_172136_topic_radar_fields.up,
+    down: migration_20261126_172136_topic_radar_fields.down,
+    name: '20261126_172136_topic_radar_fields'
   },
 ];

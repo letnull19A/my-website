@@ -18,6 +18,10 @@ Articles:
   articles:generate [--topic <id>]
                               Queue the next AI article generation
 
+Radar:
+  radar:status                Show topic radar config and recent discoveries
+  radar:run                   Queue a topic radar scan now
+
 Sessions:
   sessions:list               List active sessions
   sessions:revoke --all       Revoke every session for the owner

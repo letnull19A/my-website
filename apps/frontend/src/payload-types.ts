@@ -116,6 +116,7 @@ export interface Config {
     tasks: {
       'rag-ingest': TaskRagIngest;
       'article-generate': TaskArticleGenerate;
+      'topic-radar': TaskTopicRadar;
       inline: {
         input: unknown;
         output: unknown;
@@ -277,9 +278,30 @@ export interface ArticleTopic {
    */
   brief: string;
   /**
+   * Raw source metrics/summary used by the topic radar.
+   */
+  signal?: string | null;
+  /**
+   * Why the radar selected this topic.
+   */
+  rationale?: string | null;
+  /**
    * Пример: BACKEND // ARCHITECTURE
    */
   category?: string | null;
+  /**
+   * Кто предложил тему: редактор или topic radar.
+   */
+  source?: ('manual' | 'search-console' | 'hacker-news' | 'reddit' | 'github' | 'rss') | null;
+  /**
+   * Ссылка на сигнал: страница GSC, пост HN/Reddit, репозиторий.
+   */
+  sourceUrl?: string | null;
+  /**
+   * Оценка релевантности от topic radar (0–100).
+   */
+  score?: number | null;
+  discoveredAt?: string | null;
   /**
    * Язык будущей статьи. По умолчанию English.
    */
@@ -291,7 +313,7 @@ export interface ArticleTopic {
   /**
    * Ставьте обратно queued, чтобы повторить failed/skipped тему.
    */
-  status: 'queued' | 'processing' | 'done' | 'failed' | 'skipped';
+  status: 'proposed' | 'queued' | 'processing' | 'done' | 'failed' | 'skipped' | 'rejected';
   /**
    * Не раньше этой даты. Позволяет отложить тему.
    */
@@ -489,7 +511,7 @@ export interface PayloadJob {
     | {
         executedAt: string;
         completedAt: string;
-        taskSlug: 'inline' | 'rag-ingest' | 'article-generate';
+        taskSlug: 'inline' | 'rag-ingest' | 'article-generate' | 'topic-radar';
         taskID: string;
         input?:
           | {
@@ -522,7 +544,7 @@ export interface PayloadJob {
         id?: string | null;
       }[]
     | null;
-  taskSlug?: ('inline' | 'rag-ingest' | 'article-generate') | null;
+  taskSlug?: ('inline' | 'rag-ingest' | 'article-generate' | 'topic-radar') | null;
   queue?: string | null;
   waitUntil?: string | null;
   processing?: boolean | null;
@@ -674,7 +696,13 @@ export interface ArticlesSelect<T extends boolean = true> {
 export interface ArticleTopicsSelect<T extends boolean = true> {
   title?: T;
   brief?: T;
+  signal?: T;
+  rationale?: T;
   category?: T;
+  source?: T;
+  sourceUrl?: T;
+  score?: T;
+  discoveredAt?: T;
   language?: T;
   publish?: T;
   status?: T;
@@ -956,6 +984,14 @@ export interface TaskRagIngest {
  * via the `definition` "TaskArticle-generate".
  */
 export interface TaskArticleGenerate {
+  input?: unknown;
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskTopic-radar".
+ */
+export interface TaskTopicRadar {
   input?: unknown;
   output?: unknown;
 }
