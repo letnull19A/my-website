@@ -69,6 +69,7 @@ export interface Config {
   collections: {
     users: User;
     articles: Article;
+    'article-topics': ArticleTopic;
     cases: Case;
     media: Media;
     documents: Document;
@@ -84,6 +85,7 @@ export interface Config {
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
     articles: ArticlesSelect<false> | ArticlesSelect<true>;
+    'article-topics': ArticleTopicsSelect<false> | ArticleTopicsSelect<true>;
     cases: CasesSelect<false> | CasesSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
     documents: DocumentsSelect<false> | DocumentsSelect<true>;
@@ -99,8 +101,12 @@ export interface Config {
     defaultIDType: number;
   };
   fallbackLocale: null;
-  globals: {};
-  globalsSelect: {};
+  globals: {
+    'payload-jobs-stats': PayloadJobsStat;
+  };
+  globalsSelect: {
+    'payload-jobs-stats': PayloadJobsStatsSelect<false> | PayloadJobsStatsSelect<true>;
+  };
   locale: null;
   widgets: {
     collections: CollectionsWidget;
@@ -109,6 +115,7 @@ export interface Config {
   jobs: {
     tasks: {
       'rag-ingest': TaskRagIngest;
+      'article-generate': TaskArticleGenerate;
       inline: {
         input: unknown;
         output: unknown;
@@ -255,6 +262,47 @@ export interface Media {
       filename?: string | null;
     };
   };
+}
+/**
+ * Article ideas for the scheduled AI writer. Add a topic and brief; the job creates the article.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "article-topics".
+ */
+export interface ArticleTopic {
+  id: number;
+  title: string;
+  /**
+   * What the article should cover: angle, key points, examples, constraints. The model will not invent personal experience or metrics.
+   */
+  brief: string;
+  /**
+   * Пример: BACKEND // ARCHITECTURE
+   */
+  category?: string | null;
+  /**
+   * Язык будущей статьи. По умолчанию English.
+   */
+  language?: ('en' | 'ru') | null;
+  /**
+   * Опубликовать сразу после генерации. Выключите, чтобы получить draft для ревью.
+   */
+  publish?: boolean | null;
+  /**
+   * Ставьте обратно queued, чтобы повторить failed/skipped тему.
+   */
+  status: 'queued' | 'processing' | 'done' | 'failed' | 'skipped';
+  /**
+   * Не раньше этой даты. Позволяет отложить тему.
+   */
+  runAt?: string | null;
+  attempts?: number | null;
+  lastError?: string | null;
+  model?: string | null;
+  generatedAt?: string | null;
+  article?: (number | null) | Article;
+  updatedAt: string;
+  createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -441,7 +489,7 @@ export interface PayloadJob {
     | {
         executedAt: string;
         completedAt: string;
-        taskSlug: 'inline' | 'rag-ingest';
+        taskSlug: 'inline' | 'rag-ingest' | 'article-generate';
         taskID: string;
         input?:
           | {
@@ -474,10 +522,19 @@ export interface PayloadJob {
         id?: string | null;
       }[]
     | null;
-  taskSlug?: ('inline' | 'rag-ingest') | null;
+  taskSlug?: ('inline' | 'rag-ingest' | 'article-generate') | null;
   queue?: string | null;
   waitUntil?: string | null;
   processing?: boolean | null;
+  meta?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -495,6 +552,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'articles';
         value: number | Article;
+      } | null)
+    | ({
+        relationTo: 'article-topics';
+        value: number | ArticleTopic;
       } | null)
     | ({
         relationTo: 'cases';
@@ -605,6 +666,26 @@ export interface ArticlesSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   _status?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "article-topics_select".
+ */
+export interface ArticleTopicsSelect<T extends boolean = true> {
+  title?: T;
+  brief?: T;
+  category?: T;
+  language?: T;
+  publish?: T;
+  status?: T;
+  runAt?: T;
+  attempts?: T;
+  lastError?: T;
+  model?: T;
+  generatedAt?: T;
+  article?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -788,6 +869,7 @@ export interface PayloadJobsSelect<T extends boolean = true> {
   queue?: T;
   waitUntil?: T;
   processing?: T;
+  meta?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -825,6 +907,34 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "payload-jobs-stats".
+ */
+export interface PayloadJobsStat {
+  id: number;
+  stats?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "payload-jobs-stats_select".
+ */
+export interface PayloadJobsStatsSelect<T extends boolean = true> {
+  stats?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "collections_widget".
  */
 export interface CollectionsWidget {
@@ -838,6 +948,14 @@ export interface CollectionsWidget {
  * via the `definition` "TaskRag-ingest".
  */
 export interface TaskRagIngest {
+  input?: unknown;
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskArticle-generate".
+ */
+export interface TaskArticleGenerate {
   input?: unknown;
   output?: unknown;
 }

@@ -250,6 +250,7 @@
 - Phase 3: `rag-ingest` job, PDF/DOCX/TXT/MD extraction, OpenRouter embeddings, raw `rag_chunks` + HNSW, `autoRun`.
 - Phase 4: `/api/rag/search`, `/api/chat` на OpenRouter chat completions + RAG-контекст, attachments для статей/кейсов.
 - Auth layer: passwordless Telegram OTP для `/admin`, 6-значный код, rate-limit, 5 попыток → бессрочная блокировка, `/unblock` через Telegram webhook, серверные сессии в `telegram-sessions`, кастомная auth strategy Payload.
+- Article automation: коллекция `article-topics`, job `article-generate`, команды `appctl articles:status` / `articles:generate`; генерация English Markdown, auto-publish по флагу темы, RAG через общий `afterChange` hook.
 
 Проверено локально:
 
@@ -306,6 +307,24 @@ pnpm generate:types
 ```
 
 `rag_chunks.embedding` зафиксирован на `vector(1536)`. При смене модели/размерности нужно изменить `EMBEDDINGS_DIMENSIONS`, миграцию колонки и переиндексировать документы.
+
+### AI article automation
+
+- Очередь тем: коллекция `article-topics` (`/admin` → **Automation → Article Topics**).
+- Поля темы: `title`, `brief`, `category`, `language`, `publish`, `status`, `runAt`, `attempts`, `lastError`, `model`, `article`.
+- Job `article-generate` в очереди `articles` берёт самую старую тему со статусом `queued` и `runAt <= now`.
+- По умолчанию `publish=true`: статья сразу публикуется и попадает в RAG через обычный `afterChange` hook. Для ревью выключите `publish` у темы — будет создан draft.
+- Расписание: `ARTICLE_AUTOMATION_CRON`, по умолчанию `0 9 * * 1` (понедельник 09:00 UTC).
+- Автоматизация включается `ARTICLE_AUTOMATION_ENABLED=true`; ручной запуск через `appctl articles:generate` работает и при выключенном расписании.
+- Модель: `ARTICLE_AUTOMATION_MODEL` (fallback `OPENROUTER_CHAT_MODEL`), лимит токенов `ARTICLE_AUTOMATION_MAX_TOKENS`.
+- Промпт запрещает выдумывать работодателей, клиентов, метрики и даты; ведущий H1 с названием статьи удаляется, дубликаты заголовков пропускаются.
+- Статусы: `queued` → `processing` → `done` / `failed` / `skipped`. Чтобы повторить `failed`/`skipped`, верните статус в `queued`.
+
+```bash
+docker exec <container> appctl articles:status
+docker exec <container> appctl articles:generate
+docker exec <container> appctl articles:generate --topic <id>
+```
 
 ### Telegram bot setup
 

@@ -13,6 +13,11 @@ Admin:
   admin:create [--email <email>] [--chat-id <id>] [--name <name>]
                               Create the first admin; only when no users exist
 
+Articles:
+  articles:status             Show the AI article topic queue
+  articles:generate [--topic <id>]
+                              Queue the next AI article generation
+
 Sessions:
   sessions:list               List active sessions
   sessions:revoke --all       Revoke every session for the owner

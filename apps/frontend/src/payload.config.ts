@@ -7,6 +7,7 @@ import { buildConfig } from 'payload';
 import sharp from 'sharp';
 
 import { Articles } from '@/collections/Articles';
+import { ArticleTopics } from '@/collections/ArticleTopics';
 import { Cases } from '@/collections/Cases';
 import { Documents } from '@/collections/Documents';
 import { LoginCodes } from '@/collections/LoginCodes';
@@ -14,6 +15,8 @@ import { Media } from '@/collections/Media';
 import { TelegramSessions } from '@/collections/TelegramSessions';
 import { Users } from '@/collections/Users';
 import { ragIngestTask } from '@/jobs/rag-ingest';
+import { ARTICLE_QUEUE, articleGenerateTask } from '@/jobs/article-generate';
+import { getArticleAutomationCron } from '@/lib/articles/generate';
 import { migrations } from '@/migrations';
 
 const filename = fileURLToPath(import.meta.url);
@@ -36,6 +39,8 @@ const s3Acl =
 
 const s3SignedDownloads = process.env.S3_SIGNED_DOWNLOADS === 'true' || s3Acl === 'private';
 
+const articleAutomationEnabled = process.env.ARTICLE_AUTOMATION_ENABLED === 'true';
+
 export default buildConfig({
   serverURL,
   admin: {
@@ -54,6 +59,7 @@ export default buildConfig({
   collections: [
     Users,
     Articles,
+    ArticleTopics,
     Cases,
     Media,
     Documents,
@@ -113,12 +119,26 @@ export default buildConfig({
     }),
   ],
   jobs: {
-    tasks: [ragIngestTask],
+    tasks: [
+      ragIngestTask,
+      {
+        ...articleGenerateTask,
+        schedule: articleAutomationEnabled
+          ? [{ cron: getArticleAutomationCron(), queue: ARTICLE_QUEUE }]
+          : [],
+      },
+    ],
     deleteJobOnComplete: true,
+    // The article queue is always drained so `appctl articles:generate` can
+    // run a manual job even when the scheduled writer is disabled.
     autoRun: [
       {
         cron: '* * * * *',
         queue: 'rag',
+      },
+      {
+        cron: '* * * * *',
+        queue: ARTICLE_QUEUE,
       },
     ],
   },

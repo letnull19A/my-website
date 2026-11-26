@@ -1,6 +1,6 @@
 import type { Migration, Payload } from 'payload';
 
-import type { TelegramSession, User } from '@/payload-types';
+import type { ArticleTopic, TelegramSession, User } from '@/payload-types';
 
 import { getAdminChatId, getTelegramAdminUser } from '@/lib/auth/telegram/admin-user';
 import { sendLoginCode } from '@/lib/auth/telegram/api';
@@ -14,6 +14,7 @@ import { getTelegramConfig, getTelegramPolicy } from '@/lib/auth/telegram/config
 import { isUserLocked, resetLoginLock } from '@/lib/auth/telegram/lock';
 import { deleteUserSessions } from '@/lib/auth/telegram/sessions';
 import { setTelegramWebhook } from '@/lib/auth/telegram/setup';
+import { ARTICLE_QUEUE } from '@/jobs/article-generate';
 import { migrations } from '@/migrations';
 import { resetRateLimits } from '@/lib/rate-limit';
 
@@ -33,6 +34,11 @@ Auth:
 Admin:
   admin:create [--email <email>] [--chat-id <id>] [--name <name>]
                               Create the first admin; only when no users exist
+
+Articles:
+  articles:status             Show the AI article topic queue
+  articles:generate [--topic <id>]
+                              Queue the next AI article generation
 
 Sessions:
   sessions:list               List active sessions
@@ -285,6 +291,77 @@ async function adminCreate(payload: Payload, args: string[]): Promise<string> {
   ].join('\n');
 }
 
+async function articlesStatus(payload: Payload): Promise<string> {
+  const { docs } = await payload.find({
+    collection: 'article-topics',
+    sort: '-createdAt',
+    limit: 10,
+    depth: 0,
+    overrideAccess: true,
+  });
+
+  if (docs.length === 0) {
+    return 'No article topics. Add one in /admin → Automation → Article Topics.';
+  }
+
+  return (docs as ArticleTopic[])
+    .map((topic) => {
+      const articleId =
+        topic.article && typeof topic.article === 'object' ? topic.article.id : topic.article;
+
+      return [
+        `id=${topic.id} status=${topic.status} publish=${topic.publish ? 'yes' : 'no'}`,
+        `  title=${topic.title}`,
+        `  runAt=${formatDate(topic.runAt)} attempts=${topic.attempts ?? 0} article=${
+          articleId ?? '-'
+        }`,
+        topic.lastError ? `  error=${topic.lastError.slice(0, 300)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n');
+}
+
+async function articlesGenerate(payload: Payload, args: string[]): Promise<string> {
+  const topicId = flagValue(args, '--topic')?.trim();
+
+  if (topicId) {
+    const topic = (await payload
+      .findByID({
+        collection: 'article-topics',
+        id: topicId,
+        depth: 0,
+        overrideAccess: true,
+      })
+      .catch(() => null)) as ArticleTopic | null;
+
+    if (!topic) {
+      throw new AdminCliError(`Article topic ${topicId} not found.`);
+    }
+
+    if (topic.status === 'processing') {
+      throw new AdminCliError(`Article topic ${topicId} is already processing.`);
+    }
+
+    if (topic.status === 'done' && topic.article) {
+      throw new AdminCliError(`Article topic ${topicId} already produced an article.`);
+    }
+  }
+
+  const job = await payload.jobs.queue({
+    task: 'article-generate',
+    input: topicId ? { topicId } : {},
+    queue: ARTICLE_QUEUE,
+    overrideAccess: true,
+  });
+
+  return [
+    `Queued article generation job ${job.id}${topicId ? ` for topic ${topicId}` : ''}.`,
+    'The articles queue is drained by autoRun within a minute; check articles:status.',
+  ].join('\n');
+}
+
 async function telegramSetWebhook(): Promise<string> {
   let result: Awaited<ReturnType<typeof setTelegramWebhook>>;
   try {
@@ -318,6 +395,10 @@ export async function runAdminCommand(
       return authClearCodes(payload);
     case 'admin:create':
       return adminCreate(payload, args);
+    case 'articles:status':
+      return articlesStatus(payload);
+    case 'articles:generate':
+      return articlesGenerate(payload, args);
     case 'sessions:list':
       return sessionsList(payload);
     case 'sessions:revoke':
