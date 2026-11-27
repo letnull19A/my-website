@@ -1,5 +1,5 @@
 const SHARE_BASE_URL =
-  (process.env.NEXT_PUBLIC_SITE_URL || '').trim() || 'https://letnull19a.github.io/my-website';
+  (process.env.NEXT_PUBLIC_SITE_URL || '').trim() || 'https://aleksei-volkov.com';
 
 export function resolveArticleUrl(articlePath?: string): string {
   if (!articlePath || articlePath === '#') return '';

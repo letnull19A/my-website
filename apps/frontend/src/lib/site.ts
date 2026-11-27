@@ -1,7 +1,7 @@
 export const SITE_URL =
   (process.env.SITE_URL || "").trim() ||
   (process.env.NEXT_PUBLIC_SITE_URL || "").trim() ||
-  "https://letnull19a.github.io/my-website";
+  "https://aleksei-volkov.com";
 
 export const SITE_TITLE = "Letnull19A — Web Developer Portfolio";
 
