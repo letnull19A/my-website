@@ -16,6 +16,7 @@ import { TelegramSessions } from '@/collections/TelegramSessions';
 import { Users } from '@/collections/Users';
 import { ragIngestTask } from '@/jobs/rag-ingest';
 import { ARTICLE_QUEUE, articleGenerateTask } from '@/jobs/article-generate';
+import { COVERS_QUEUE, articleCoversTask, getArticleCoversCron } from '@/jobs/article-covers';
 import { TOPIC_RADAR_QUEUE, getTopicRadarCron, topicRadarTask } from '@/jobs/topic-radar';
 import { getArticleAutomationCron } from '@/lib/articles/generate';
 import { migrations } from '@/migrations';
@@ -42,6 +43,9 @@ const s3SignedDownloads = process.env.S3_SIGNED_DOWNLOADS === 'true' || s3Acl ==
 
 const articleAutomationEnabled = process.env.ARTICLE_AUTOMATION_ENABLED === 'true';
 const articleRadarEnabled = process.env.ARTICLE_RADAR_ENABLED === 'true';
+// Cover backfill is opt-out: the site should never keep a blank cover just
+// because the env was not configured explicitly.
+const articleCoversEnabled = process.env.ARTICLE_COVERS_ENABLED !== 'false';
 
 export default buildConfig({
   serverURL,
@@ -135,10 +139,16 @@ export default buildConfig({
           ? [{ cron: getTopicRadarCron(), queue: TOPIC_RADAR_QUEUE }]
           : [],
       },
+      {
+        ...articleCoversTask,
+        schedule: articleCoversEnabled
+          ? [{ cron: getArticleCoversCron(), queue: COVERS_QUEUE }]
+          : [],
+      },
     ],
     deleteJobOnComplete: true,
-    // The article and radar queues are always drained so manual appctl runs
-    // work even when the scheduled automation is disabled.
+    // The article, radar and cover queues are always drained so manual appctl
+    // runs work even when the scheduled automation is disabled.
     autoRun: [
       {
         cron: '* * * * *',
@@ -151,6 +161,10 @@ export default buildConfig({
       {
         cron: '* * * * *',
         queue: TOPIC_RADAR_QUEUE,
+      },
+      {
+        cron: '* * * * *',
+        queue: COVERS_QUEUE,
       },
     ],
   },
