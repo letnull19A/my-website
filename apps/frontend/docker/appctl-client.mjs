@@ -17,6 +17,8 @@ Articles:
   articles:status             Show the AI article topic queue
   articles:generate [--topic <id>]
                               Queue the next AI article generation
+  articles:covers [--limit <n>] [--force]
+                              Generate branded covers for articles without one
 
 Radar:
   radar:status                Show topic radar config and recent discoveries

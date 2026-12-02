@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Copy, Check } from 'lucide-react';
+import { MermaidDiagram } from './mermaid-diagram';
 
 interface MarkdownRendererProps {
   content: string;
@@ -27,6 +28,10 @@ const PreBlock = ({ children }: { children?: React.ReactNode }) => {
   const codeClass = codeElement?.props?.className || '';
   const match = /language-(\w+)/.exec(codeClass);
   const language = match ? match[1] : 'TEXT';
+
+  if (language.toLowerCase() === 'mermaid') {
+    return <MermaidDiagram chart={rawCode.replace(/\n$/, '')} />;
+  }
 
   const onCopy = () => {
     navigator.clipboard.writeText(rawCode.replace(/\n$/, ''));
