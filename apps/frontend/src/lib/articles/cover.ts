@@ -222,8 +222,22 @@ export async function ensureArticleCover(
   article: ArticleCoverSource,
   options: { force?: boolean } = {},
 ): Promise<{ mediaId: number; status: 'created' } | { status: 'skipped' }> {
-  if (!options.force && (article.coverImage || article.coverImageSrc)) {
-    return { status: 'skipped' };
+  if (!options.force) {
+    // Re-read the article: a scheduled backfill may race with the writer job,
+    // which sets coverImage in the same create call.
+    const current = (await payload
+      .findByID({
+        collection: 'articles',
+        id: article.id,
+        depth: 0,
+        overrideAccess: true,
+        select: { coverImage: true, coverImageSrc: true },
+      })
+      .catch(() => null)) as Pick<Article, 'coverImage' | 'coverImageSrc'> | null;
+
+    if (!current || current.coverImage || current.coverImageSrc) {
+      return { status: 'skipped' };
+    }
   }
 
   const mediaId = await createCoverMedia(payload, {
@@ -266,4 +280,93 @@ export async function createArticleCover(
   }
 
   return mediaId;
+}
+
+export interface ArticleCoverBackfillItem {
+  id: number;
+  slug: string;
+  status: 'created' | 'failed' | 'skipped';
+  mediaId?: number;
+  error?: string;
+}
+
+export interface ArticleCoverBackfillResult {
+  processed: number;
+  created: number;
+  skipped: number;
+  failed: number;
+  items: ArticleCoverBackfillItem[];
+}
+
+export interface ArticleCoverBackfillOptions {
+  force?: boolean;
+  limit?: number;
+}
+
+/**
+ * Fill covers for articles that have neither a Media upload nor a legacy
+ * static path. Used by both `appctl articles:covers` and the scheduled
+ * `article-covers` job.
+ */
+export async function backfillArticleCovers(
+  payload: Payload,
+  options: ArticleCoverBackfillOptions = {},
+): Promise<ArticleCoverBackfillResult> {
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+
+  const { docs } = await payload.find({
+    collection: 'articles',
+    sort: '-date',
+    limit,
+    depth: 0,
+    ...(options.force
+      ? {}
+      : {
+          where: {
+            and: [
+              { coverImage: { exists: false } },
+              { coverImageSrc: { exists: false } },
+            ],
+          },
+        }),
+    overrideAccess: true,
+  });
+
+  const result: ArticleCoverBackfillResult = {
+    processed: docs.length,
+    created: 0,
+    skipped: 0,
+    failed: 0,
+    items: [],
+  };
+
+  for (const article of docs) {
+    try {
+      const cover = await ensureArticleCover(payload, article, { force: options.force });
+
+      if (cover.status === 'created') {
+        result.created += 1;
+        result.items.push({
+          id: article.id,
+          slug: article.slug,
+          status: 'created',
+          mediaId: cover.mediaId,
+        });
+      } else {
+        result.skipped += 1;
+        result.items.push({ id: article.id, slug: article.slug, status: 'skipped' });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      result.failed += 1;
+      result.items.push({
+        id: article.id,
+        slug: article.slug,
+        status: 'failed',
+        error: message.slice(0, 300),
+      });
+    }
+  }
+
+  return result;
 }
