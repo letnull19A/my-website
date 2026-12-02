@@ -62,6 +62,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# sharp renders article cover SVGs (text) through libvips/librsvg, which needs
+# fontconfig and at least one font family in the runtime image.
+RUN apk add --no-cache fontconfig ttf-dejavu
+
 # Payload runtime configuration. Provide these from Dokploy / docker run:
 #   PAYLOAD_SECRET (>= 32 chars), DATABASE_URL, SITE_URL,
 #   S3_BUCKET/S3_ENDPOINT/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY,

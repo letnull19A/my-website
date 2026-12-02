@@ -7,6 +7,7 @@ import {
   generateArticleDraft,
   getArticleAutomationModel,
 } from '@/lib/articles/generate';
+import { createArticleCover } from '@/lib/articles/cover';
 import { slugify } from '@/lib/payload/slug';
 
 export const ARTICLE_QUEUE = 'articles';
@@ -188,6 +189,25 @@ export const articleGenerateTask: TaskConfig<{
       await assertUniqueTitle(payload, generated.title);
       const slug = await uniqueSlug(payload, generated.title);
 
+      const articleDate = new Date().toISOString();
+      let coverImage: number | null = null;
+
+      try {
+        coverImage = await createArticleCover(payload, {
+          title: generated.title,
+          slug,
+          category: generated.category,
+          date: articleDate,
+          readTime: generated.readTime,
+        });
+      } catch (coverError) {
+        // A missing cover must not lose the generated article: log and keep going.
+        console.error(
+          `[articles] cover generation failed for "${generated.title}"`,
+          coverError instanceof Error ? coverError.message : coverError,
+        );
+      }
+
       const article = await payload.create({
         collection: 'articles',
         data: {
@@ -195,10 +215,11 @@ export const articleGenerateTask: TaskConfig<{
           slug,
           description: generated.description,
           subtitle: generated.subtitle,
-          date: new Date().toISOString(),
+          date: articleDate,
           readTime: generated.readTime,
           category: generated.category,
           content: generated.content,
+          ...(coverImage ? { coverImage } : {}),
           _status: topic.publish ? 'published' : 'draft',
         },
         overrideAccess: true,

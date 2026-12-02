@@ -15,6 +15,7 @@ import { isUserLocked, resetLoginLock } from '@/lib/auth/telegram/lock';
 import { deleteUserSessions } from '@/lib/auth/telegram/sessions';
 import { setTelegramWebhook } from '@/lib/auth/telegram/setup';
 import { ARTICLE_QUEUE } from '@/jobs/article-generate';
+import { ensureArticleCover } from '@/lib/articles/cover';
 import { TOPIC_RADAR_QUEUE, getTopicRadarCron } from '@/jobs/topic-radar';
 import { getRadarModel } from '@/lib/radar/score';
 import { isSearchConsoleConfigured } from '@/lib/radar/search-console';
@@ -42,6 +43,8 @@ Articles:
   articles:status             Show the AI article topic queue
   articles:generate [--topic <id>]
                               Queue the next AI article generation
+  articles:covers [--limit <n>] [--force]
+                              Generate branded covers for articles without one
 
 Radar:
   radar:status                Show topic radar config and recent discoveries
@@ -369,6 +372,64 @@ async function articlesGenerate(payload: Payload, args: string[]): Promise<strin
   ].join('\n');
 }
 
+async function articlesCovers(payload: Payload, args: string[]): Promise<string> {
+  const force = hasFlag(args, '--force');
+  const rawLimit = Number.parseInt(flagValue(args, '--limit') ?? '', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 50;
+
+  const { docs } = await payload.find({
+    collection: 'articles',
+    sort: '-date',
+    limit: 200,
+    depth: 0,
+    ...(force
+      ? {}
+      : {
+          where: {
+            and: [
+              { coverImage: { exists: false } },
+              { coverImageSrc: { exists: false } },
+            ],
+          },
+        }),
+    overrideAccess: true,
+  });
+
+  const targets = docs.slice(0, limit);
+  if (targets.length === 0) {
+    return force
+      ? 'No articles found.'
+      : 'Every article already has a cover. Use --force to regenerate.';
+  }
+
+  const lines: string[] = [];
+  let created = 0;
+  let failed = 0;
+
+  for (const article of targets) {
+    try {
+      const result = await ensureArticleCover(payload, article, { force });
+      if (result.status === 'created') {
+        created += 1;
+        lines.push(`id=${article.id} slug=${article.slug} cover=media:${result.mediaId}`);
+      } else {
+        lines.push(`id=${article.id} slug=${article.slug} cover=skipped`);
+      }
+    } catch (error) {
+      failed += 1;
+      const message = error instanceof Error ? error.message : String(error);
+      lines.push(`id=${article.id} slug=${article.slug} cover=failed (${message.slice(0, 200)})`);
+    }
+  }
+
+  return [
+    `Processed ${targets.length} article(s): created=${created} failed=${failed}.`,
+    'Media uploads go to S3 when S3_BUCKET is configured.',
+    '',
+    ...lines,
+  ].join('\n');
+}
+
 async function radarStatus(payload: Payload): Promise<string> {
   const { docs } = await payload.find({
     collection: 'article-topics',
@@ -467,6 +528,8 @@ export async function runAdminCommand(
       return articlesStatus(payload);
     case 'articles:generate':
       return articlesGenerate(payload, args);
+    case 'articles:covers':
+      return articlesCovers(payload, args);
     case 'radar:status':
       return radarStatus(payload);
     case 'radar:run':
