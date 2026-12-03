@@ -1,7 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { Payload } from 'payload';
 import sharp from 'sharp';
 
-import type { Article } from '@/payload-types';
+import type { Article, Media } from '@/payload-types';
 
 const COVER_WIDTH = 1200;
 const COVER_HEIGHT = 630;
@@ -15,6 +18,32 @@ const ACCENT = '#c9ff3d';
 const BACKGROUND = '#080b07';
 const TEXT_PRIMARY = '#e8f5d8';
 const TEXT_MUTED = '#7d8a6d';
+
+const S3_ENABLED = Boolean(process.env.S3_BUCKET);
+const MEDIA_DIR = process.env.MEDIA_DIR || 'media';
+
+function isLocalMediaUrl(media: Media): boolean {
+  return (media.url ?? '').includes('/api/media/');
+}
+
+/**
+ * Local uploads live on the container filesystem and disappear on redeploy.
+ */
+function localCoverMissing(media: Media): boolean {
+  if (!media.filename) return true;
+  return !fs.existsSync(path.join(MEDIA_DIR, media.filename));
+}
+
+/**
+ * A cover needs regeneration when:
+ * - S3 is enabled and the cover still points at a local upload (migrate it), or
+ * - S3 is disabled and the local file no longer exists (heal after redeploy).
+ */
+function coverNeedsRegeneration(media: Media): boolean {
+  if (!isLocalMediaUrl(media)) return false;
+  if (S3_ENABLED) return true;
+  return localCoverMissing(media);
+}
 
 export interface ArticleCoverInput {
   title: string;
@@ -317,32 +346,39 @@ export async function backfillArticleCovers(
   const { docs } = await payload.find({
     collection: 'articles',
     sort: '-date',
-    limit,
-    depth: 0,
-    ...(options.force
-      ? {}
-      : {
-          where: {
-            and: [
-              { coverImage: { exists: false } },
-              { coverImageSrc: { exists: false } },
-            ],
-          },
-        }),
+    limit: 200,
+    depth: 1,
     overrideAccess: true,
   });
 
+  const candidates = options.force
+    ? docs
+    : docs.filter((article) => {
+        if (article.coverImage && typeof article.coverImage === 'object') {
+          return coverNeedsRegeneration(article.coverImage);
+        }
+
+        if (article.coverImage) return false;
+        return !article.coverImageSrc;
+      });
+
+  const targets = candidates.slice(0, limit);
+
   const result: ArticleCoverBackfillResult = {
-    processed: docs.length,
+    processed: targets.length,
     created: 0,
     skipped: 0,
     failed: 0,
     items: [],
   };
 
-  for (const article of docs) {
+  for (const article of targets) {
     try {
-      const cover = await ensureArticleCover(payload, article, { force: options.force });
+      const existing =
+        article.coverImage && typeof article.coverImage === 'object' ? article.coverImage : null;
+      const cover = await ensureArticleCover(payload, article, {
+        force: options.force || Boolean(existing),
+      });
 
       if (cover.status === 'created') {
         result.created += 1;
@@ -352,6 +388,14 @@ export async function backfillArticleCovers(
           status: 'created',
           mediaId: cover.mediaId,
         });
+
+        if (existing) {
+          // The old cover was replaced (force or a missing local file); drop it
+          // so the media collection does not accumulate dead uploads.
+          await payload
+            .delete({ collection: 'media', id: existing.id, overrideAccess: true })
+            .catch(() => undefined);
+        }
       } else {
         result.skipped += 1;
         result.items.push({ id: article.id, slug: article.slug, status: 'skipped' });
