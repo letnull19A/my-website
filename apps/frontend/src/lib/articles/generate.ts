@@ -3,6 +3,11 @@ import { z } from 'zod';
 const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_ARTICLE_MODEL = 'openai/gpt-4o-mini';
 const DEFAULT_MAX_TOKENS = 3500;
+const DEFAULT_ARTICLE_CRON = '0 9 * * *';
+// The old shipped default was a Monday-only run. Treat it as the daily
+// default so deployments that copied .env.example pick up the new cadence;
+// any other value is respected verbatim.
+const LEGACY_WEEKLY_CRON = '0 9 * * 1';
 
 export class ArticleGenerationError extends Error {
   constructor(message: string) {
@@ -63,7 +68,18 @@ export function getArticleAutomationModel(): string {
 }
 
 export function getArticleAutomationCron(): string {
-  return env('ARTICLE_AUTOMATION_CRON') || '0 9 * * 1';
+  const value = env('ARTICLE_AUTOMATION_CRON');
+
+  if (!value) return DEFAULT_ARTICLE_CRON;
+
+  if (value === LEGACY_WEEKLY_CRON) {
+    console.warn(
+      `[articles] ARTICLE_AUTOMATION_CRON is still the legacy weekly default (${value}); using daily ${DEFAULT_ARTICLE_CRON}. Set a different cron to override.`,
+    );
+    return DEFAULT_ARTICLE_CRON;
+  }
+
+  return value;
 }
 
 function maxTokens(): number {

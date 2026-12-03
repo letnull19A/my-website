@@ -47,6 +47,19 @@ const articleRadarEnabled = process.env.ARTICLE_RADAR_ENABLED === 'true';
 // because the env was not configured explicitly.
 const articleCoversEnabled = process.env.ARTICLE_COVERS_ENABLED !== 'false';
 
+// Effective schedules and S3 presence are logged once so production cadence
+// and storage can be diagnosed from container logs without exposing secrets.
+const s3EnvFlags = ['S3_BUCKET', 'S3_ENDPOINT', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']
+  .map((key) => `${key}=${process.env[key] ? 'set' : 'unset'}`)
+  .join(' ');
+
+console.log(
+  `[content] writer=${articleAutomationEnabled ? 'on' : 'off'} cron=${getArticleAutomationCron()} ` +
+    `radar=${articleRadarEnabled ? 'on' : 'off'} cron=${getTopicRadarCron()} ` +
+    `covers=${articleCoversEnabled ? 'on' : 'off'} cron=${getArticleCoversCron()} ` +
+    `s3=${s3Enabled ? 'on' : 'off'} ${s3EnvFlags}`,
+);
+
 export default buildConfig({
   serverURL,
   admin: {
@@ -61,6 +74,23 @@ export default buildConfig({
     meta: {
       titleSuffix: ' — Letnull19A CMS',
     },
+  },
+  onInit: async (payload) => {
+    if (!articleCoversEnabled) return;
+
+    // Heal covers right after a deploy. Local uploads are wiped with the
+    // container, so waiting for the next 10-minute tick would leave broken
+    // images on the site for a while.
+    try {
+      await payload.jobs.queue({
+        task: 'article-covers',
+        input: {},
+        queue: COVERS_QUEUE,
+        overrideAccess: true,
+      });
+    } catch (error) {
+      console.error('[covers] failed to queue startup backfill', error);
+    }
   },
   collections: [
     Users,

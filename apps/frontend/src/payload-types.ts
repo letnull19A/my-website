@@ -117,6 +117,7 @@ export interface Config {
       'rag-ingest': TaskRagIngest;
       'article-generate': TaskArticleGenerate;
       'topic-radar': TaskTopicRadar;
+      'article-covers': TaskArticleCovers;
       inline: {
         input: unknown;
         output: unknown;
@@ -511,7 +512,7 @@ export interface PayloadJob {
     | {
         executedAt: string;
         completedAt: string;
-        taskSlug: 'inline' | 'rag-ingest' | 'article-generate' | 'topic-radar';
+        taskSlug: 'inline' | 'rag-ingest' | 'article-generate' | 'topic-radar' | 'article-covers';
         taskID: string;
         input?:
           | {
@@ -544,7 +545,7 @@ export interface PayloadJob {
         id?: string | null;
       }[]
     | null;
-  taskSlug?: ('inline' | 'rag-ingest' | 'article-generate' | 'topic-radar') | null;
+  taskSlug?: ('inline' | 'rag-ingest' | 'article-generate' | 'topic-radar' | 'article-covers') | null;
   queue?: string | null;
   waitUntil?: string | null;
   processing?: boolean | null;
@@ -992,6 +993,14 @@ export interface TaskArticleGenerate {
  * via the `definition` "TaskTopic-radar".
  */
 export interface TaskTopicRadar {
+  input?: unknown;
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskArticle-covers".
+ */
+export interface TaskArticleCovers {
   input?: unknown;
   output?: unknown;
 }

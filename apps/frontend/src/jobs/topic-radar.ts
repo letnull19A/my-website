@@ -16,8 +16,24 @@ export interface TopicRadarInput {
 
 export type TopicRadarOutput = RadarOutput;
 
+const DEFAULT_RADAR_CRON = '0 8 * * *';
+// Sunday-only default from the first release; upgraded to a daily scan so the
+// daily writer always has a fresh topic.
+const LEGACY_WEEKLY_RADAR_CRON = '0 9 * * 0';
+
 export function getTopicRadarCron(): string {
-  return (process.env.ARTICLE_RADAR_CRON ?? '').trim() || '0 9 * * 0';
+  const value = (process.env.ARTICLE_RADAR_CRON ?? '').trim();
+
+  if (!value) return DEFAULT_RADAR_CRON;
+
+  if (value === LEGACY_WEEKLY_RADAR_CRON) {
+    console.warn(
+      `[radar] ARTICLE_RADAR_CRON is still the legacy weekly default (${value}); using daily ${DEFAULT_RADAR_CRON}. Set a different cron to override.`,
+    );
+    return DEFAULT_RADAR_CRON;
+  }
+
+  return value;
 }
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
@@ -106,7 +122,7 @@ function createTopic(
 }
 
 /**
- * Weekly topic radar.
+ * Scheduled topic radar (daily by default).
  *
  * Sources provide real-world demand/trend signals; the model only filters and
  * angles them. It cannot invent a source because every topic must reference a
