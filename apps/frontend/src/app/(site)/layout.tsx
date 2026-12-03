@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { PT_Mono } from "next/font/google";
+import Script from "next/script";
 import {
   SITE_URL,
   SITE_TITLE,
@@ -9,6 +10,7 @@ import {
 import "../globals.css";
 import "@/styles/main.scss";
 import { GtmGate } from "@/components/gtm-gate";
+import { getConsentModeBootstrapScript } from "@/lib/consent";
 import { CookieBanner } from "@/components/cookie-banner";
 import { TRPCProvider } from "@/lib/trpc/provider";
 
@@ -86,8 +88,12 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${ptMono.variable} h-full antialiased`}>
-      <GtmGate />
       <body className="min-h-full flex flex-col overflow-x-hidden bg-background text-foreground">
+        {/* Consent Mode v2 defaults must be queued before GTM is loaded. */}
+        <Script id="consent-mode-bootstrap" strategy="beforeInteractive">
+          {getConsentModeBootstrapScript()}
+        </Script>
+        <GtmGate />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-4 focus:py-2 focus:bg-lime focus:text-background focus:font-bold focus:rounded-none focus:outline-none"
