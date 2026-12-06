@@ -30,6 +30,38 @@ const serverURL = (
   'http://localhost:3000'
 ).replace(/\/$/, '');
 
+// Emergency DNS fallback for the managed Postgres host. The authoritative
+// web2bizz.store nameservers fail intermittently, so getaddrinfo() returns
+// EAI_AGAIN and every content query fails. The IP is stable; set
+// DATABASE_FALLBACK_HOST to override it, or remove this block once DNS is fixed.
+const LEGACY_DB_HOST = 'pg.db.web2bizz.store';
+const DATABASE_FALLBACK_HOST = (process.env.DATABASE_FALLBACK_HOST || '207.180.223.153').trim();
+
+const databaseConnectionString = (() => {
+  const raw = process.env.DATABASE_URL || '';
+  if (!raw || !DATABASE_FALLBACK_HOST) return raw;
+
+  try {
+    const url = new URL(raw);
+    if (url.hostname === LEGACY_DB_HOST) {
+      url.hostname = DATABASE_FALLBACK_HOST;
+      return url.toString();
+    }
+  } catch {
+    // Keep the original connection string; the adapter will report the error.
+  }
+
+  return raw;
+})();
+
+const databaseHost = (() => {
+  try {
+    return new URL(databaseConnectionString).hostname;
+  } catch {
+    return 'invalid';
+  }
+})();
+
 const s3Enabled = Boolean(process.env.S3_BUCKET);
 
 const s3Acl =
@@ -57,7 +89,7 @@ console.log(
   `[content] writer=${articleAutomationEnabled ? 'on' : 'off'} cron=${getArticleAutomationCron()} ` +
     `radar=${articleRadarEnabled ? 'on' : 'off'} cron=${getTopicRadarCron()} ` +
     `covers=${articleCoversEnabled ? 'on' : 'off'} cron=${getArticleCoversCron()} ` +
-    `s3=${s3Enabled ? 'on' : 'off'} ${s3EnvFlags}`,
+    `s3=${s3Enabled ? 'on' : 'off'} ${s3EnvFlags} dbHost=${databaseHost}`,
 );
 
 export default buildConfig({
@@ -109,7 +141,7 @@ export default buildConfig({
   },
   db: postgresAdapter({
     pool: {
-      connectionString: process.env.DATABASE_URL || '',
+      connectionString: databaseConnectionString,
       ...(process.env.DATABASE_SSL === 'true'
         ? { ssl: { rejectUnauthorized: false } }
         : {}),
