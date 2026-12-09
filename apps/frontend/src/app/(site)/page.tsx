@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Footer } from "@/components/footer";
 import { Header } from "@/components/header";
 import { getArticlesServer, getCasesServer } from "@/lib/server-api";
@@ -22,6 +23,16 @@ const navData = {
 };
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "/",
+    types: {
+      "text/markdown": "/cv.md",
+      "text/plain": "/llms.txt",
+    },
+  },
+};
 
 export default async function Home() {
   // SSR: данные подтягиваются на сервере в рантайме, клиентские секции
