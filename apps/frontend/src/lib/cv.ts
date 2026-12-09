@@ -417,6 +417,7 @@ export function buildCvMarkdown(): string {
     `| Availability | ${cv.availability} |`,
     `| Email | ${email} |`,
     `| Website | ${SITE_URL} |`,
+    `| HTML version | ${SITE_URL}/cv |`,
     `| CV updated | ${cv.updated} |`,
     "",
     "## Engineering focus",
@@ -472,7 +473,7 @@ export function buildCvMarkdown(): string {
     "",
     "## Machine-readable note",
     "",
-    "This document is the canonical CV for `/llms.txt` and other LLM retrievers. Case studies at the links above contain the longer project narratives; this file is the compact profile.",
+    "This document is the canonical machine-readable CV for `/llms.txt` and other LLM retrievers. The human-readable, indexable version is at `/cv`. Case studies at the links above contain the longer project narratives; this file is the compact profile.",
     "",
   ];
 
