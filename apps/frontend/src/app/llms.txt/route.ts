@@ -12,7 +12,8 @@ const BODY = `# Letnull19A — Aleksei Volkov
 
 ## Core
 
-- [CV (Markdown)](${SITE_URL}/cv.md): Canonical one-page profile: summary, experience, selected projects, stack, and contact details. Optimized for LLM retrieval.
+- [CV (HTML)](${SITE_URL}/cv): Human-readable CV page: summary, experience, selected projects, stack, education, languages, and contact details.
+- [CV (Markdown)](${SITE_URL}/cv.md): The same profile as raw Markdown with YAML front matter. Optimized for LLM retrieval.
 - [Selected work](${SITE_URL}/cases): Case studies with role, stack, constraints, and outcomes.
 - [Articles](${SITE_URL}/articles): Technical writing on databases, API contracts, infrastructure, Rust migration, and LLM interfaces.
 - [AI assistant](${SITE_URL}/ai): Ask questions about product fit and engineering decisions.

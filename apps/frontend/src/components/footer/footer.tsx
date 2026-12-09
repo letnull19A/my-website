@@ -15,14 +15,15 @@ export interface FooterSectionProps {
 }
 
 const navLinks = [
-  { label: 'Work', href: '#cases' },
-  { label: 'Process', href: '#process' },
-  { label: 'About', href: '#about' },
-  { label: 'Ask', href: '#ask' },
+  { label: 'CV', href: '/cv' },
+  { label: 'Work', href: '/#cases' },
+  { label: 'Process', href: '/#process' },
+  { label: 'About', href: '/#about' },
+  { label: 'Ask', href: '/#ask' },
   { label: 'AI Assistant', href: '/ai' },
-  { label: 'Articles', href: '#articles' },
-  { label: 'Contact me', href: '#contact' },
-  { label: 'Privacy policy', href: '#privacy' },
+  { label: 'Articles', href: '/#articles' },
+  { label: 'Contact me', href: '/#contact' },
+  { label: 'Privacy policy', href: '/#privacy' },
 ];
 
 const systemSpecs = [
@@ -103,11 +104,13 @@ export const Footer: React.FC<FooterSectionProps> = ({
               <p className="p-4 text-xl text-lime leading-5">
                 Use the{' '}
                 <a
-                  href="#ask"
+                  href="/#ask"
                   onClick={(e) => {
+                    const target = document.getElementById('ask');
+                    if (!target) return;
                     vibrateOnTap(e);
                     e.preventDefault();
-                    document.getElementById('ask')?.scrollIntoView({ behavior: 'smooth' });
+                    target.scrollIntoView({ behavior: 'smooth' });
                   }}
                   className="underline hover:text-lime-light"
                 >
@@ -115,11 +118,13 @@ export const Footer: React.FC<FooterSectionProps> = ({
                 </a>{' '}
                 for project-fit questions, fill the{' '}
                 <a
-                  href="#contact"
+                  href="/#contact"
                   onClick={(e) => {
+                    const target = document.getElementById('contact');
+                    if (!target) return;
                     vibrateOnTap(e);
                     e.preventDefault();
-                    document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+                    target.scrollIntoView({ behavior: 'smooth' });
                   }}
                   className="underline hover:text-lime-light"
                 >

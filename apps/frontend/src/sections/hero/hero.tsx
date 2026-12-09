@@ -35,7 +35,7 @@ const taskbarLinks = socialLinks.map((link) => ({
 }));
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
-  cvUrl = '/cv.md',
+  cvUrl = '/cv',
   contactUrl = '#contact',
   headerHeight = '73px',
 }) => {
