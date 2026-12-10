@@ -84,6 +84,7 @@ export function mapArticleToCard(a: Article): ArticleCardProps {
     description: a.description,
     subtitle: a.subtitle,
     date: toDateOnly(a.date),
+    updatedAt: a.updatedAt,
     readTime: a.readTime,
     category: a.category,
     content: a.content,

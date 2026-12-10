@@ -8,7 +8,9 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: "/",
+        // /api/media/ serves public article covers and images; keep it
+        // crawlable even though the rest of /api/ stays closed.
+        allow: ["/", "/api/media/"],
         disallow: ["/admin", "/api/"],
       },
     ],

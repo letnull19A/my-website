@@ -6,7 +6,7 @@ import { AskSection } from '@/sections/ask';
 import { ContactSection } from '@/sections/contact';
 import { ArticleDetailSection } from '@/sections/article-detail';
 import { getArticleBySlugServer, getArticlesServer } from '@/lib/server-api';
-import { SITE_URL, SITE_TITLE, SITE_OG_IMAGE } from '@/lib/site';
+import { SITE_URL, SITE_TITLE, SITE_OG_IMAGE, SITE_AUTHOR } from '@/lib/site';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -32,6 +32,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    authors: [{ name: SITE_AUTHOR, url: SITE_URL }],
+    keywords: [
+      ...(currentArticle.category ? [currentArticle.category] : []),
+      SITE_AUTHOR,
+      'Letnull19A',
+    ],
     alternates: {
       canonical: url,
     },
@@ -42,6 +48,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       url,
       publishedTime: currentArticle.date,
+      modifiedTime: currentArticle.updatedAt ?? currentArticle.date,
+      authors: [SITE_AUTHOR],
       images: [{ url: ogImage }],
     },
     twitter: {
@@ -86,10 +94,46 @@ export default async function ArticleDetailPage({ params }: Props) {
   const allArticles = await getArticlesServer();
   const otherArticles = allArticles.filter((a) => a.slug !== slug);
 
+  const articleUrl = `${SITE_URL}/articles/${currentArticle.slug}`;
+  const coverImage =
+    typeof currentArticle.coverImage === 'string' && currentArticle.coverImage
+      ? currentArticle.coverImage
+      : SITE_OG_IMAGE;
+  const articleJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: currentArticle.title,
+    description: currentArticle.description,
+    image: new URL(coverImage, SITE_URL).toString(),
+    datePublished: currentArticle.date,
+    dateModified: currentArticle.updatedAt ?? currentArticle.date,
+    author: {
+      '@type': 'Person',
+      name: SITE_AUTHOR,
+      url: SITE_URL,
+    },
+    publisher: {
+      '@type': 'Person',
+      name: SITE_AUTHOR,
+      url: SITE_URL,
+    },
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': articleUrl,
+    },
+    url: articleUrl,
+    articleSection: currentArticle.category,
+    inLanguage: 'en',
+  };
+
   return (
     <div className="min-h-screen bg-background text-foreground font-mono">
       <Header {...navData} />
       <main id="main-content" className="divide-y divide-border">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+        />
         <ArticleDetailSection
           title={currentArticle.title}
           subtitle={currentArticle.subtitle || currentArticle.description}
