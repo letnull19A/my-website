@@ -20,6 +20,7 @@ export interface ArticleCardProps {
   slug?: string;
   subtitle?: string;
   date?: string;
+  updatedAt?: string;
   readTime?: string;
   category?: string;
   content?: string;
